@@ -37,6 +37,7 @@
 #include "hw/usb/dwc2-regs.h"
 #include "hw/usb/hcd-dwc2.h"
 #include "migration/vmstate.h"
+#include "migration/blocker.h"
 #include "trace.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
@@ -60,6 +61,11 @@
 
 #define get_bit(data, bitmask) \
     (!!((data) & (bitmask)))
+
+static bool dwc2_clock_active(DWC2State *s)
+{
+    return !s->clock_enabled || s->clock_enabled(s->clock_opaque);
+}
 
 /* update irq line */
 static inline void dwc2_update_irq(DWC2State *s)
@@ -123,7 +129,7 @@ static inline void dwc2_update_hc_irq(DWC2State *s, int index)
 {
     uint32_t host_intr = 1 << (index >> 3);
 
-    if (s->hreg1[index + 2] & s->hreg1[index + 3]) {
+    if (s->hreg1_all[index + 2] & s->hreg1_all[index + 3]) {
         dwc2_raise_host_irq(s, host_intr);
     } else {
         dwc2_lower_host_irq(s, host_intr);
@@ -152,6 +158,7 @@ static void dwc2_frame_boundary(void *opaque)
     int64_t now;
     uint16_t frcnt;
 
+    if (!dwc2_clock_active(s)) { return; }
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
     /* Frame boundary, so do EOF stuff here */
@@ -169,6 +176,7 @@ static void dwc2_frame_boundary(void *opaque)
 static void dwc2_bus_start(DWC2State *s)
 {
     trace_usb_dwc2_bus_start();
+    if (!dwc2_clock_active(s)) { return; }
     s->sof_time = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     dwc2_eof_timer(s);
 }
@@ -220,13 +228,44 @@ static const char *dirs[] = {
     "Out", "In"
 };
 
+/* A bus/DMA failure is terminal for this channel until the guest rearms it.
+ * In particular do not issue an OUT packet after a failed source DMA, or credit
+ * an IN packet whose destination DMA failed. The transfer cursor is unchanged.
+ */
+static void dwc2_halt_error(DWC2State *s, unsigned index, uint32_t reason)
+{
+    DWC2Packet *p = &s->packet_all[index >> 3];
+    s->hreg1_all[index] &= ~HCCHAR_CHENA;
+    s->hreg1_all[index + 2] |= reason | HCINTMSK_CHHLTD;
+    p->needs_service = false;
+    p->async = DWC2_ASYNC_NONE;
+    dwc2_update_hc_irq(s, index);
+}
+
+/* Retire controller-owned packets before disable/reset/detach can reuse a
+ * channel. Cancellation prevents an old async completion reaching a new USB
+ * endpoint that reuses the address; pending clock-gated work owns no packet.
+ */
+static void dwc2_cancel_channel(DWC2State *s, unsigned index)
+{
+    DWC2Packet *p = &s->packet_all[index >> 3];
+    if (p->async == DWC2_ASYNC_INFLIGHT) {
+        usb_cancel_packet(&p->packet);
+        usb_packet_cleanup(&p->packet);
+    } else if (p->async == DWC2_ASYNC_CLOCK_DEFERRED) {
+        usb_packet_cleanup(&p->packet);
+    }
+    p->async = DWC2_ASYNC_NONE;
+    p->needs_service = false;
+}
+
 static void dwc2_handle_packet(DWC2State *s, uint32_t devadr, USBDevice *dev,
                                USBEndpoint *ep, uint32_t index, bool send)
 {
     DWC2Packet *p;
-    uint32_t hcchar = s->hreg1[index];
-    uint32_t hctsiz = s->hreg1[index + 4];
-    uint32_t hcdma = s->hreg1[index + 5];
+    uint32_t hcchar = s->hreg1_all[index];
+    uint32_t hctsiz = s->hreg1_all[index + 4];
+    uint32_t hcdma = s->hreg1_all[index + 5];
     uint32_t chan, epnum, epdir, eptype, mps, pid, pcnt, len, tlen, intr = 0;
     uint32_t tpcnt, stsidx, actual = 0;
     bool do_intr = false, done = false;
@@ -238,14 +277,9 @@ static void dwc2_handle_packet(DWC2State *s, uint32_t devadr, USBDevice *dev,
     pid = get_field(hctsiz, TSIZ_SC_MC_PID);
     pcnt = get_field(hctsiz, TSIZ_PKTCNT);
     len = get_field(hctsiz, TSIZ_XFERSIZE);
-    if (len > DWC2_MAX_XFER_SIZE) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "%s: HCTSIZ transfer size too large\n", __func__);
-        return;
-    }
 
     chan = index >> 3;
-    p = &s->packet[chan];
+    p = &s->packet_all[chan];
 
     trace_usb_dwc2_handle_packet(chan, dev, &p->packet, epnum, types[eptype],
                                  dirs[epdir], mps, len, pcnt);
@@ -263,7 +297,7 @@ static void dwc2_handle_packet(DWC2State *s, uint32_t devadr, USBDevice *dev,
     }
 
     if (send) {
-        tlen = len;
+        tlen = MIN(len, DWC2_MAX_XFER_SIZE);
         if (p->small) {
             if (tlen > mps) {
                 tlen = mps;
@@ -272,17 +306,19 @@ static void dwc2_handle_packet(DWC2State *s, uint32_t devadr, USBDevice *dev,
 
         if (pid != USB_TOKEN_IN) {
             trace_usb_dwc2_memory_read(hcdma, tlen);
-            if (dma_memory_read(&s->dma_as, hcdma, s->usb_buf[chan], tlen,
+            if (dma_memory_read(&s->dma_as, hcdma, s->usb_buf_all[chan], tlen,
                                 MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
                 qemu_log_mask(LOG_GUEST_ERROR, "%s: dma_memory_read failed\n",
                               __func__);
+                dwc2_halt_error(s, index, HCINTMSK_AHBERR);
+                return;
             }
         }
 
         usb_packet_init(&p->packet);
         usb_packet_setup(&p->packet, pid, ep, 0, hcdma,
                          pid != USB_TOKEN_IN, true);
-        usb_packet_addbuf(&p->packet, s->usb_buf[chan], tlen);
+        usb_packet_addbuf(&p->packet, s->usb_buf_all[chan], tlen);
         p->async = DWC2_ASYNC_NONE;
         usb_handle_packet(dev, &p->packet);
     } else {
@@ -328,10 +364,13 @@ babble:
 
         if (pid == USB_TOKEN_IN) {
             trace_usb_dwc2_memory_write(hcdma, actual);
-            if (dma_memory_write(&s->dma_as, hcdma, s->usb_buf[chan], actual,
+            if (dma_memory_write(&s->dma_as, hcdma, s->usb_buf_all[chan], actual,
                                  MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
                 qemu_log_mask(LOG_GUEST_ERROR, "%s: dma_memory_write failed\n",
                               __func__);
+                usb_packet_cleanup(&p->packet);
+                dwc2_halt_error(s, index, HCINTMSK_AHBERR);
+                return;
             }
         }
 
@@ -347,9 +386,9 @@ babble:
         set_field(&hctsiz, pcnt, TSIZ_PKTCNT);
         len -= actual < len ? actual : len;
         set_field(&hctsiz, len, TSIZ_XFERSIZE);
-        s->hreg1[index + 4] = hctsiz;
+        s->hreg1_all[index + 4] = hctsiz;
         hcdma += actual;
-        s->hreg1[index + 5] = hcdma;
+        s->hreg1_all[index + 5] = hcdma;
 
         if (!pcnt || len == 0 || actual == 0) {
             done = true;
@@ -364,7 +403,7 @@ babble:
              * but send the interrupt anyway
              */
             intr &= ~HCINTMSK_RESERVED14_31;
-            s->hreg1[index + 2] |= intr;
+            s->hreg1_all[index + 2] |= intr;
             do_intr = true;
         } else {
             intr |= HCINTMSK_CHHLTD;
@@ -376,12 +415,12 @@ babble:
 
     if (done) {
         hcchar &= ~HCCHAR_CHENA;
-        s->hreg1[index] = hcchar;
+        s->hreg1_all[index] = hcchar;
         if (!(intr & HCINTMSK_CHHLTD)) {
             intr |= HCINTMSK_CHHLTD | HCINTMSK_XFERCOMPL;
         }
         intr &= ~HCINTMSK_RESERVED14_31;
-        s->hreg1[index + 2] |= intr;
+        s->hreg1_all[index + 2] |= intr;
         p->needs_service = false;
         trace_usb_dwc2_packet_done(pstatus[stsidx], actual, len, pcnt);
         dwc2_update_hc_irq(s, index);
@@ -469,6 +508,13 @@ static void dwc2_detach(USBPort *port)
     assert(port->index == 0);
 
     dwc2_bus_stop(s);
+    for (unsigned chan = 0; chan < s->num_channels; chan++) {
+        unsigned index = chan << 3;
+        if (s->hreg1_all[index] & HCCHAR_CHENA) {
+            dwc2_cancel_channel(s, index);
+            dwc2_halt_error(s, index, HCINTMSK_XACTERR);
+        }
+    }
 
     s->hprt0 &= ~(HPRT0_SPD_MASK | HPRT0_SUSP | HPRT0_ENA | HPRT0_CONNSTS);
     s->hprt0 |= HPRT0_CONNDET | HPRT0_ENACHG;
@@ -478,8 +524,18 @@ static void dwc2_detach(USBPort *port)
 
 static void dwc2_child_detach(USBPort *port, USBDevice *child)
 {
+    DWC2State *s = port->opaque;
     trace_usb_dwc2_child_detach(port, child);
     assert(port->index == 0);
+    for (unsigned chan = 0; chan < s->num_channels; chan++) {
+        DWC2Packet *p = &s->packet_all[chan];
+        if ((s->hreg1_all[chan << 3] & HCCHAR_CHENA) &&
+            (p->needs_service || p->async == DWC2_ASYNC_INFLIGHT ||
+             p->async == DWC2_ASYNC_CLOCK_DEFERRED) && p->devadr == child->addr) {
+            dwc2_cancel_channel(s, chan << 3);
+            dwc2_halt_error(s, chan << 3, HCINTMSK_XACTERR);
+        }
+    }
 }
 
 static void dwc2_wakeup(USBPort *port)
@@ -506,18 +562,30 @@ static void dwc2_async_packet_complete(USBPort *port, USBPacket *packet)
 
     assert(port->index == 0);
     p = container_of(packet, DWC2Packet, packet);
-    dev = dwc2_find_device(s, p->devadr);
-    ep = usb_ep_get(dev, p->pid, p->epnum);
-    trace_usb_dwc2_async_packet_complete(port, packet, p->index >> 3, dev,
-                                         p->epnum, dirs[p->epdir], p->len);
     assert(p->async == DWC2_ASYNC_INFLIGHT);
-
     if (packet->status == USB_RET_REMOVE_FROM_QUEUE) {
         usb_cancel_packet(packet);
         usb_packet_cleanup(packet);
+        p->async = DWC2_ASYNC_NONE;
         return;
     }
 
+    if (!dwc2_clock_active(s)) {
+        p->async = DWC2_ASYNC_CLOCK_DEFERRED;
+        p->needs_service = true;
+        return;
+    }
+    dev = dwc2_find_device(s, p->devadr);
+    ep = dev ? usb_ep_get(dev, p->pid, p->epnum) : NULL;
+    if (!ep || ep != packet->ep) {
+        /* A detached/replaced device must not complete the new endpoint's
+         * transfer even if the guest reuses the USB address and endpoint. */
+        usb_packet_cleanup(packet);
+        dwc2_halt_error(s, p->index, HCINTMSK_XACTERR);
+        return;
+    }
+    trace_usb_dwc2_async_packet_complete(port, packet, p->index >> 3, dev,
+                                         p->epnum, dirs[p->epdir], p->len);
     dwc2_handle_packet(s, p->devadr, dev, ep, p->index, false);
 
     p->async = DWC2_ASYNC_FINISHED;
@@ -575,7 +643,7 @@ static void dwc2_work_bh(void *opaque)
     bool found = false;
 
     trace_usb_dwc2_work_bh();
-    if (s->working) {
+    if (s->working || !dwc2_clock_active(s)) {
         return;
     }
     s->working = true;
@@ -584,15 +652,31 @@ static void dwc2_work_bh(void *opaque)
     chan = s->next_chan;
 
     do {
-        p = &s->packet[chan];
+        p = &s->packet_all[chan];
         if (p->needs_service) {
             dev = dwc2_find_device(s, p->devadr);
-            ep = usb_ep_get(dev, p->pid, p->epnum);
-            trace_usb_dwc2_work_bh_service(s->next_chan, chan, dev, p->epnum);
-            dwc2_handle_packet(s, p->devadr, dev, ep, p->index, true);
-            found = true;
+            if (!dev) {
+                dwc2_cancel_channel(s, p->index);
+                dwc2_halt_error(s, p->index, HCINTMSK_XACTERR);
+            } else {
+                ep = usb_ep_get(dev, p->pid, p->epnum);
+                if (p->async == DWC2_ASYNC_CLOCK_DEFERRED && ep != p->packet.ep) {
+                    usb_packet_cleanup(&p->packet);
+                    dwc2_halt_error(s, p->index, HCINTMSK_XACTERR);
+                } else {
+                    bool deferred = p->async == DWC2_ASYNC_CLOCK_DEFERRED;
+
+                    trace_usb_dwc2_work_bh_service(s->next_chan, chan, dev,
+                                                  p->epnum);
+                    dwc2_handle_packet(s, p->devadr, dev, ep, p->index, !deferred);
+                    if (deferred && p->async == DWC2_ASYNC_CLOCK_DEFERRED) {
+                        p->async = DWC2_ASYNC_FINISHED;
+                    }
+                    found = true;
+                }
+            }
         }
-        if (++chan == DWC2_NB_CHAN) {
+        if (++chan == s->num_channels) {
             chan = 0;
         }
         if (found) {
@@ -617,10 +701,14 @@ static void dwc2_enable_chan(DWC2State *s,  uint32_t index)
     uint32_t devadr, epnum, epdir, eptype, pid, len;
     DWC2Packet *p;
 
-    assert((index >> 3) < DWC2_NB_CHAN);
-    p = &s->packet[index >> 3];
-    hcchar = s->hreg1[index];
-    hctsiz = s->hreg1[index + 4];
+    assert((index >> 3) < s->num_channels);
+    if (s->hcfg & HCFG_DESCDMA) {
+        dwc2_halt_error(s, index, HCINTMSK_AHBERR);
+        return;
+    }
+    p = &s->packet_all[index >> 3];
+    hcchar = s->hreg1_all[index];
+    hctsiz = s->hreg1_all[index + 4];
     devadr = get_field(hcchar, HCCHAR_DEVADDR);
     epnum = get_field(hcchar, HCCHAR_EPNUM);
     epdir = get_bit(hcchar, HCCHAR_EPDIR);
@@ -628,10 +716,20 @@ static void dwc2_enable_chan(DWC2State *s,  uint32_t index)
     pid = get_field(hctsiz, TSIZ_SC_MC_PID);
     len = get_field(hctsiz, TSIZ_XFERSIZE);
 
+    if (!dwc2_clock_active(s)) {
+        p->devadr = devadr; p->epnum = epnum; p->epdir = epdir;
+        p->pid = eptype == USB_ENDPOINT_XFER_CONTROL &&
+                 pid == TSIZ_SC_MC_PID_SETUP ? USB_TOKEN_SETUP :
+                 epdir ? USB_TOKEN_IN : USB_TOKEN_OUT;
+        p->index = index; p->needs_service = true;
+        p->small = len <= 1536;
+        return;
+    }
     dev = dwc2_find_device(s, devadr);
 
     trace_usb_dwc2_enable_chan(index >> 3, dev, &p->packet, epnum);
     if (dev == NULL) {
+        dwc2_halt_error(s, index, HCINTMSK_XACTERR);
         return;
     }
 
@@ -971,13 +1069,13 @@ static uint64_t dwc2_hreg1_read(void *ptr, hwaddr addr, int index,
     DWC2State *s = ptr;
     uint32_t val;
 
-    if (addr < HCCHAR(0) || addr > HCDMAB(DWC2_NB_CHAN - 1)) {
+    if (addr < HCCHAR(0) || addr > HCDMAB(s->num_channels - 1)) {
         qemu_log_mask(LOG_GUEST_ERROR, "%s: Bad offset 0x%"HWADDR_PRIx"\n",
                       __func__, addr);
         return 0;
     }
 
-    val = s->hreg1[index];
+    val = s->hreg1_all[index];
 
     trace_usb_dwc2_hreg1_read(addr, hreg1nm[index & 7], addr >> 5, val);
     return val;
@@ -994,13 +1092,13 @@ static void dwc2_hreg1_write(void *ptr, hwaddr addr, int index, uint64_t val,
     int enflg = 0;
     int disflg = 0;
 
-    if (addr < HCCHAR(0) || addr > HCDMAB(DWC2_NB_CHAN - 1)) {
+    if (addr < HCCHAR(0) || addr > HCDMAB(s->num_channels - 1)) {
         qemu_log_mask(LOG_GUEST_ERROR, "%s: Bad offset 0x%"HWADDR_PRIx"\n",
                       __func__, addr);
         return;
     }
 
-    mmio = &s->hreg1[index];
+    mmio = &s->hreg1_all[index];
     old = *mmio;
 
     switch (HSOTG_REG(0x500) + (addr & 0x1c)) {
@@ -1042,8 +1140,9 @@ static void dwc2_hreg1_write(void *ptr, hwaddr addr, int index, uint64_t val,
     *mmio = val;
 
     if (disflg) {
+        dwc2_cancel_channel(s, index & ~7);
         /* set ChHltd in HCINT */
-        s->hreg1[(index & ~7) + 2] |= HCINTMSK_CHHLTD;
+        s->hreg1_all[(index & ~7) + 2] |= HCINTMSK_CHHLTD;
         iflg = 1;
     }
 
@@ -1240,6 +1339,9 @@ static void dwc2_reset_enter(Object *obj, ResetType type)
 
     timer_del(s->frame_timer);
     qemu_bh_cancel(s->async_bh);
+    for (i = 0; i < s->num_channels; i++) {
+        dwc2_cancel_channel(s, i << 3);
+    }
 
     if (s->uport.dev && s->uport.dev->attached) {
         usb_detach(&s->uport);
@@ -1271,13 +1373,22 @@ static void dwc2_reset_enter(Object *obj, ResetType type)
                  (4 << GHWCFG2_NONPERIO_TX_Q_DEPTH_SHIFT) |
                  GHWCFG2_DYNAMIC_FIFO |
                  GHWCFG2_PERIO_EP_SUPPORTED |
-                 ((DWC2_NB_CHAN - 1) << GHWCFG2_NUM_HOST_CHAN_SHIFT) |
+                 ((s->num_channels - 1) << GHWCFG2_NUM_HOST_CHAN_SHIFT) |
                  (GHWCFG2_INT_DMA_ARCH << GHWCFG2_ARCHITECTURE_SHIFT) |
                  (GHWCFG2_OP_MODE_NO_SRP_CAPABLE_HOST << GHWCFG2_OP_MODE_SHIFT);
     s->ghwcfg3 = (4096 << GHWCFG3_DFIFO_DEPTH_SHIFT) |
                  (4 << GHWCFG3_PACKET_SIZE_CNTR_WIDTH_SHIFT) |
                  (4 << GHWCFG3_XFER_SIZE_CNTR_WIDTH_SHIFT);
     s->ghwcfg4 = 0;
+    if (s->q2_core) {
+        /* Reconstructed observed fields; unobserved bits remain synthetic.
+         * Host descriptor DMA is rejected below, not aliased to buffer DMA. */
+        s->gsnpsid = 0x4f54300a;
+        s->ghwcfg1 = 0;
+        s->ghwcfg2 = 0x228fe050;
+        s->ghwcfg3 = 0x0df800e8;
+        s->ghwcfg4 = 0x5ff08020;
+    }
     s->glpmcfg = 0;
     s->gpwrdn = GPWRDN_PWRDNRSTN;
     s->gdfifocfg = 0;
@@ -1296,7 +1407,7 @@ static void dwc2_reset_enter(Object *obj, ResetType type)
     s->haintmsk = 0;
     s->hprt0 = 0;
 
-    memset(s->hreg1, 0, sizeof(s->hreg1));
+    memset(s->hreg1_all, 0, sizeof(s->hreg1_all));
     memset(s->pcgreg, 0, sizeof(s->pcgreg));
 
     s->sof_time = 0;
@@ -1305,8 +1416,8 @@ static void dwc2_reset_enter(Object *obj, ResetType type)
     s->next_chan = 0;
     s->working = false;
 
-    for (i = 0; i < DWC2_NB_CHAN; i++) {
-        s->packet[i].needs_service = false;
+    for (i = 0; i < s->num_channels; i++) {
+        s->packet_all[i].needs_service = false;
     }
 }
 
@@ -1348,6 +1459,16 @@ static void dwc2_realize(DeviceState *dev, Error **errp)
     DWC2State *s = DWC2_USB(dev);
     Object *obj;
 
+    if (s->num_channels < 1 || s->num_channels > DWC2_MAX_CHAN ||
+        (s->q2_core && s->num_channels != 16)) {
+        error_setg(errp, "DWC2 channels must be1..16; Q2 core requires16");
+        return;
+    }
+    if (s->num_channels != DWC2_NB_CHAN || s->q2_core) {
+        error_setg(&s->migration_blocker,
+                   "Experimental DWC2 channel/core profile is not migratable");
+        if (migrate_add_blocker(&s->migration_blocker, errp) < 0) { return; }
+    }
     obj = object_property_get_link(OBJECT(dev), "dma-mr", &error_abort);
 
     s->dma_mr = MEMORY_REGION(obj);
@@ -1448,8 +1569,39 @@ const VMStateDescription vmstate_dwc2_state = {
     }
 };
 
+/* Optional board clock gate. Defaults retain the existing unclocked core.
+ * A stopped core issues no new packets, SOF or DMA. Async completions are held
+ * until clocks return; their endpoint identity is checked before consumption.
+ */
+void dwc2_set_clock_gate(DWC2State *s, bool (*enabled)(void *), void *opaque)
+{
+    s->clock_enabled = enabled;
+    s->clock_opaque = opaque;
+    s->clock_was_enabled = true;
+    dwc2_clock_update(s);
+}
+
+void dwc2_clock_update(DWC2State *s)
+{
+    bool enabled = dwc2_clock_active(s);
+    if (enabled == s->clock_was_enabled) { return; }
+    s->clock_was_enabled = enabled;
+    if (!enabled) {
+        timer_del(s->eof_timer);
+        timer_del(s->frame_timer);
+        qemu_bh_cancel(s->async_bh);
+    } else {
+        if ((s->hprt0 & HPRT0_CONNSTS) && !(s->hprt0 & HPRT0_SUSP)) {
+            dwc2_bus_start(s);
+        }
+        qemu_bh_schedule(s->async_bh);
+    }
+}
+
 static const Property dwc2_usb_properties[] = {
     DEFINE_PROP_UINT32("usb_version", DWC2State, usb_version, 2),
+    DEFINE_PROP_UINT32("channels", DWC2State, num_channels, DWC2_NB_CHAN),
+    DEFINE_PROP_BOOL("q2-core", DWC2State, q2_core, false),
 };
 
 static void dwc2_class_init(ObjectClass *klass, const void *data)

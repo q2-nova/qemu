@@ -28,6 +28,7 @@
 
 #define DWC2_MMIO_SIZE      0x11000
 
+#define DWC2_MAX_CHAN       16
 #define DWC2_NB_CHAN        8       /* Number of host channels */
 #define DWC2_MAX_XFER_SIZE  65536   /* Max transfer size expected in HCTSIZ */
 
@@ -40,6 +41,7 @@ enum async_state {
     DWC2_ASYNC_INITIALIZED,
     DWC2_ASYNC_INFLIGHT,
     DWC2_ASYNC_FINISHED,
+    DWC2_ASYNC_CLOCK_DEFERRED,
 };
 
 struct DWC2Packet {
@@ -131,15 +133,18 @@ struct DWC2State {
     };
 
 #define DWC2_HREG1_SIZE     (0x20 * DWC2_NB_CHAN)
-    uint32_t hreg1[DWC2_HREG1_SIZE / sizeof(uint32_t)];
+    union {
+        uint32_t hreg1[DWC2_HREG1_SIZE / sizeof(uint32_t)]; /* legacy VMState */
+        uint32_t hreg1_all[0x20 * DWC2_MAX_CHAN / sizeof(uint32_t)];
+    };
 
-#define hcchar(_ch)     hreg1[((_ch) << 3) + 0] /* 500, 520, ... */
-#define hcsplt(_ch)     hreg1[((_ch) << 3) + 1] /* 504, 524, ... */
-#define hcint(_ch)      hreg1[((_ch) << 3) + 2] /* 508, 528, ... */
-#define hcintmsk(_ch)   hreg1[((_ch) << 3) + 3] /* 50c, 52c, ... */
-#define hctsiz(_ch)     hreg1[((_ch) << 3) + 4] /* 510, 530, ... */
-#define hcdma(_ch)      hreg1[((_ch) << 3) + 5] /* 514, 534, ... */
-#define hcdmab(_ch)     hreg1[((_ch) << 3) + 7] /* 51c, 53c, ... */
+#define hcchar(_ch)     hreg1_all[((_ch) << 3) + 0] /* 500, 520, ... */
+#define hcsplt(_ch)     hreg1_all[((_ch) << 3) + 1] /* 504, 524, ... */
+#define hcint(_ch)      hreg1_all[((_ch) << 3) + 2] /* 508, 528, ... */
+#define hcintmsk(_ch)   hreg1_all[((_ch) << 3) + 3] /* 50c, 52c, ... */
+#define hctsiz(_ch)     hreg1_all[((_ch) << 3) + 4] /* 510, 530, ... */
+#define hcdma(_ch)      hreg1_all[((_ch) << 3) + 5] /* 514, 534, ... */
+#define hcdmab(_ch)     hreg1_all[((_ch) << 3) + 7] /* 51c, 53c, ... */
 
     union {
 #define DWC2_PCGREG_SIZE    0x08
@@ -163,13 +168,25 @@ struct DWC2State {
     int64_t usb_frame_time;
     int64_t usb_bit_time;
     uint32_t usb_version;
+    uint32_t num_channels;
+    bool q2_core;
+    Error *migration_blocker;
+    bool (*clock_enabled)(void *opaque);
+    void *clock_opaque;
+    bool clock_was_enabled;
     uint16_t frame_number;
     uint16_t fi;
     uint16_t next_chan;
     bool working;
     USBPort uport;
-    DWC2Packet packet[DWC2_NB_CHAN];                   /* one packet per chan */
-    uint8_t usb_buf[DWC2_NB_CHAN][DWC2_MAX_XFER_SIZE]; /* one buffer per chan */
+    union {
+        DWC2Packet packet[DWC2_NB_CHAN]; /* legacy VMState, default8 */
+        DWC2Packet packet_all[DWC2_MAX_CHAN];
+    };
+    union {
+        uint8_t usb_buf[DWC2_NB_CHAN][DWC2_MAX_XFER_SIZE]; /* legacy VMState */
+        uint8_t usb_buf_all[DWC2_MAX_CHAN][DWC2_MAX_XFER_SIZE];
+    };
 };
 
 struct DWC2Class {
@@ -182,5 +199,8 @@ struct DWC2Class {
 
 #define TYPE_DWC2_USB   "dwc2-usb"
 OBJECT_DECLARE_TYPE(DWC2State, DWC2Class, DWC2_USB)
+
+void dwc2_set_clock_gate(DWC2State *s, bool (*enabled)(void *), void *opaque);
+void dwc2_clock_update(DWC2State *s);
 
 #endif
