@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read real SFC NAND ID and measure ECC-on page-array residency."""
+"""Read real SFC NAND ID, measure ECC-on page-array residency, check block lock."""
 import argparse
 import json
 from pathlib import Path
@@ -69,6 +69,60 @@ def check(qt, ctl, checks, physical, ecc_read_us=None):
     assert query(ctl,f'nand ecc {pages-1} clean','ok')==''
     assert query(ctl,f'nand ecc {pages} clean','error: ')=='NAND index out of range'
     checks.append('Fault fixture respects the chosen last NAND page')
+    check_protection(qt, query, step, pages // 64)
+    checks.append('Block-lock ranges are fractions of the chosen block count')
+
+
+def check_protection(qt, query, step, blocks):
+    """DS35X1GAXXX Rev.03 and DS35X2GAXXX Rev.09 Table 3.4, PIO commands."""
+    def wr(offset, value):
+        query(qt, f'writel {SFC+offset:#x} {value:#x}', 'OK')
+
+    def rd(offset):
+        return int(query(qt, f'readl {SFC+offset:#x}', 'OK '), 0)
+
+    def command(opcode, addr=0, payload=None, length=0):
+        size = len(payload) if payload is not None else length
+        for offset, value in ((0x64, 2), (0x6c, 0x1f), (0, 1 << 14), (0x80, addr),
+                              (0x2c, size), (0x800, 0),
+                              (0x804, (3 << 26) | (1 << 24) | (bool(size) << 16) | opcode),
+                              (0x808, 0), (0x80c, 0),
+                              (0x7c, (bool(size) << 31) | ((payload is not None) << 30)),
+                              (0x64, 1)):
+            wr(offset, value)
+        data = b''
+        if payload is not None:
+            assert rd(0x68) & 8, hex(opcode)
+            wr(0x1000, int.from_bytes(payload.ljust(4, b'\0'), 'little'))
+        elif size:
+            step(20_000)
+            assert rd(0x68) & 4, hex(opcode)
+            data = rd(0x1000).to_bytes(4, 'little')[:size]
+        step(20_000)
+        assert rd(0x68) & 16, hex(opcode)
+        return data
+
+    def status_after_program(row):
+        command(0x06)
+        command(0x02, 0, b'\xa5')
+        command(0x10, row)
+        step(400_000)
+        return command(0x0f, 0xc0, length=1)[0]
+
+    for bp in range(1, 7):
+        for inv in range(2):
+            for cmp in range(2):
+                command(0x1f, 0xa0, bytes([(bp << 3) | (inv << 2) | (cmp << 1)]))
+                count = blocks >> (7 - bp)
+                for block in sorted({0, 1, count - 1, count, blocks - count - 1,
+                                     blocks - count, blocks - 1}):
+                    if bp == 6 and cmp:
+                        locked = block == 0
+                    else:
+                        locked = (block < count if inv else block >= blocks - count) != bool(cmp)
+                    status = status_after_program(block * 64)
+                    assert status == (8 if locked else 0), (bp, inv, cmp, block, status)
+    command(0x1f, 0xa0, b'\0')
 
 
 def reject_bad_trials(qemu, out, checks):
@@ -98,8 +152,12 @@ if __name__ == '__main__':
     if a.ecc_read_us is not None:
         machine += f',nand-ds35q1ga-ecc-read-us={a.ecc_read_us}'
     a.out.mkdir(parents=True,exist_ok=False)
+    pages = 65536 if a.physical else 131072
+    with (a.out / 'nand.img').open('xb') as image:
+        image.truncate(pages * 2112)
     def workload(qt, ctl, checks):
         check(qt, ctl, checks, a.physical, a.ecc_read_us)
         if a.ecc_read_us is not None:
             reject_bad_trials(a.qemu, a.out, checks)
-    energy_qtest.run(a.qemu, a.out.resolve(), __file__, workload, machine=machine)
+    energy_qtest.run(a.qemu, a.out.resolve(), __file__, workload, machine=machine,
+                     extra=('-drive', 'if=mtd,format=raw,file=nand.img'))

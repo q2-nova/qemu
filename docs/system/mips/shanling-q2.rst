@@ -103,9 +103,9 @@ The default flash is a Dosilicon DS35Q2GA: ID E5h 72h, 2048 blocks of 64
 pages of 2048 + 64 bytes (256 MiB), two planes. The Q2 reads ID E5h 71h, a
 DS35Q1GA: 1024 blocks of 64 x (2048 + 64)-byte pages (128 MiB), one plane.
 The default does not match the device. ``nand-ds35q1ga=on`` presents ID 71h,
-1024 blocks and that part's ECC-on read time. In both modes block-protection
-ranges are computed for 2048 blocks, and planes are addressed by block
-number only; the plane-select column bit is ignored.
+1024 blocks and that part's ECC-on read time. Block-protection ranges are
+fractions of the selected part's block count. In both modes planes are
+addressed by block number only; the plane-select column bit is ignored.
 
 ``-drive if=mtd,format=raw`` holds each page followed by its 64 spare
 bytes. Power-on locks all blocks, enables ECC and loads page 0. Operations

@@ -24,6 +24,8 @@
  * chips the stock driver knows: 2048 + 64 byte pages, 64 pages per block,
  * 2048 blocks. It is backed by `-drive if=mtd,format=raw` holding every
  * page followed by its OOB (2112 bytes per page); writes go back to it.
+ * The q2 machine's nand-ds35q1ga option presents the Q2's DS35Q1GA (DID
+ * 0x71, 1024 blocks, one plane) instead.
  * Flash operations use virtual-time completion; CDT polls wait for status.
  * Feature/protection behavior follows Dosilicon DS35X2GAXXX Rev.09.
  */
@@ -202,10 +204,15 @@ static bool nand_write_pages(X2000Sfc *s, uint32_t page, const uint8_t *data,
     return true;
 }
 
+/*
+ * Block lock ranges are fractions of the device (DS35X2GAXXX Rev.09 and
+ * DS35X1GAXXX Rev.03 Table 3.4), so they scale with the block count.
+ */
 static bool nand_locked(X2000Sfc *s, uint32_t page)
 {
     unsigned bp = (s->feature[0xa0] >> 3) & 7;
     unsigned block = page / PAGES_PER_BLOCK;
+    unsigned blocks = s->pages / PAGES_PER_BLOCK;
     bool invert = s->feature[0xa0] & 4;
     bool complement = s->feature[0xa0] & 2;
     unsigned count;
@@ -221,8 +228,8 @@ static bool nand_locked(X2000Sfc *s, uint32_t page)
     if (bp == 6 && complement) {
         return block == 0;
     }
-    count = 2048 >> (7 - bp);
-    locked = invert ? block < count : block >= 2048 - count;
+    count = blocks >> (7 - bp);
+    locked = invert ? block < count : block >= blocks - count;
     return locked != complement;
 }
 
