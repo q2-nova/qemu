@@ -2102,8 +2102,31 @@ static abi_long do_setsockopt(int sockfd, int level, int optname,
 
     switch(level) {
     case SOL_TCP:
+        if (optname == TCP_CONGESTION) {
+            /* Linux TCP_CA_NAME_MAX is 16, including the terminator. Like
+             * strncpy_from_sockptr, stop at NUL or the supplied bound: a
+             * short name may end immediately before an unmapped page. */
+            char name[16] = { 0 };
+            unsigned int i, count;
+
+            if ((int)optlen < 1) {
+                return -TARGET_EINVAL;
+            }
+            count = MIN(optlen, sizeof(name) - 1);
+            for (i = 0; i < count; i++) {
+                if (get_user_u8(name[i], optval_addr + i)) {
+                    return -TARGET_EFAULT;
+                }
+                if (!name[i]) {
+                    count = i + 1;
+                    break;
+                }
+            }
+            return get_errno(setsockopt(sockfd, level, optname, name, count));
+        }
+        /* fall through */
     case SOL_UDP:
-        /* TCP and UDP options all take an 'int' value.  */
+        /* Remaining supported TCP/UDP options use integer values. */
         if (optlen < sizeof(uint32_t))
             return -TARGET_EINVAL;
 
@@ -2782,8 +2805,39 @@ get_timeout:
         }
         break;
     case SOL_TCP:
+        if (optname == TCP_CONGESTION) {
+            /* This is a byte string, not a target-endian integer. Bound the
+             * host buffer to Linux TCP_CA_NAME_MAX and copy only its result. */
+            char name[16] = { 0 };
+            void *target_name;
+
+            if (get_user_u32(len, optlen)) {
+                return -TARGET_EFAULT;
+            }
+            if (len < 0) {
+                return -TARGET_EINVAL;
+            }
+            lv = MIN(len, sizeof(name));
+            ret = get_errno(getsockopt(sockfd, level, optname, name, &lv));
+            if (ret < 0) {
+                return ret;
+            }
+            if (put_user_u32(lv, optlen)) {
+                return -TARGET_EFAULT;
+            }
+            if (lv) {
+                target_name = lock_user(VERIFY_WRITE, optval_addr, lv, 0);
+                if (!target_name) {
+                    return -TARGET_EFAULT;
+                }
+                memcpy(target_name, name, lv);
+                unlock_user(target_name, optval_addr, lv);
+            }
+            return ret;
+        }
+        /* fall through */
     case SOL_UDP:
-        /* TCP and UDP options all take an 'int' value.  */
+        /* Remaining supported TCP/UDP options use integer values. */
     int_case:
         if (get_user_u32(len, optlen))
             return -TARGET_EFAULT;
