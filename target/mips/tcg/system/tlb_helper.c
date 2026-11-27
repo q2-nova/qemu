@@ -1042,6 +1042,10 @@ void mips_cpu_do_interrupt(CPUState *cs)
                  __func__, env->active_tc.PC, env->CP0_EPC,
                  mips_exception_name(cs->exception_index));
     }
+    if (cs->exception_index == EXCP_EXT_INTERRUPT && mips_idle_notify) {
+        mips_idle_notify(cs, false,
+                         (env->CP0_Cause & env->CP0_Status) >> CP0Ca_IP & 0xff);
+    }
     if (cs->exception_index == EXCP_EXT_INTERRUPT &&
         (env->hflags & MIPS_HFLAG_DM)) {
         cs->exception_index = EXCP_DINT;

@@ -1359,6 +1359,13 @@ uint64_t cpu_mips_phys_to_kseg1(void *opaque, uint64_t addr);
 /* HW declaration specific to the MIPS target */
 void cpu_mips_soft_irq(CPUMIPSState *env, int irq, int level);
 void cpu_mips_irq_init_cpu(MIPSCPU *cpu);
+
+/*
+ * Board hook for power accounting: called with idle = true when a core
+ * executes WAIT, and with idle = false and the pending CP0 IP bits when it
+ * takes an external interrupt.
+ */
+extern void (*mips_idle_notify)(CPUState *cs, bool idle, uint32_t ip);
 void cpu_mips_clock_init(MIPSCPU *cpu);
 
 #endif /* !CONFIG_USER_ONLY */
