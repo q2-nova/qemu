@@ -1025,6 +1025,18 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
         break;
     }
     if (ret == TLBRET_MATCH) {
+        const MIPSCacheFixture *fixture = MIPS_CPU(cs)->cache_fixture;
+
+        if (fixture && (address & TARGET_PAGE_MASK) == fixture->kseg0_page &&
+            extract32(env->CP0_Config0, CP0C0_K0, 3) == 3) {
+            /* Only data accesses enter the fixture. Keep code backed by RAM. */
+            if (access_type == MMU_INST_FETCH) {
+                prot &= PAGE_EXEC;
+            } else {
+                physical = fixture->mmio_page;
+                prot &= ~PAGE_EXEC;
+            }
+        }
         tlb_set_page(cs, address & TARGET_PAGE_MASK,
                      physical & TARGET_PAGE_MASK, prot,
                      mmu_idx, env->tlb->nb_tlb == 288 &&

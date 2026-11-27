@@ -22,6 +22,7 @@
 #include "qemu/log.h"
 #include "cpu.h"
 #include "exec/helper-proto.h"
+#include "exec/target_page.h"
 #include "exec/translation-block.h"
 #include "internal.h"
 
@@ -150,6 +151,18 @@ void helper_cache(CPUMIPSState *env, target_ulong addr, uint32_t op)
     uint32_t cache_type = extract32(op, 0, 2);
     uint32_t cache_operation = extract32(op, 2, 3);
     target_ulong index = addr & 0x1fffffff;
+
+    const MIPSCacheFixture *fixture = env_archcpu(env)->cache_fixture;
+
+    if (!(env->hflags & MIPS_HFLAG_ITC_CACHE) && fixture &&
+        (op == MIPS_CACHE_HIT_INVALIDATE_D ||
+         op == MIPS_CACHE_HIT_WRITEBACK_INVALIDATE_D)) {
+        if ((addr & TARGET_PAGE_MASK) == fixture->kseg0_page &&
+            extract32(env->CP0_Config0, CP0C0_K0, 3) == 3) {
+            fixture->invalidate(fixture->opaque, addr - fixture->kseg0_page);
+        }
+        return;
+    }
 
     switch (cache_operation) {
     case 0b010: /* Index Store Tag */

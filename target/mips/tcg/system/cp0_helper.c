@@ -1241,7 +1241,13 @@ target_ulong helper_mftc0_configx(CPUMIPSState *env, target_ulong idx)
 
 void helper_mtc0_config0(CPUMIPSState *env, target_ulong arg1)
 {
+    uint32_t old_k0 = extract32(env->CP0_Config0, CP0C0_K0, 3);
+
     env->CP0_Config0 = (env->CP0_Config0 & 0x81FFFFF8) | (arg1 & 0x00000007);
+    if (env_archcpu(env)->cache_fixture &&
+        old_k0 != extract32(env->CP0_Config0, CP0C0_K0, 3)) {
+        tlb_flush(env_cpu(env));
+    }
 }
 
 void helper_mtc0_config2(CPUMIPSState *env, target_ulong arg1)

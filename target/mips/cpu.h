@@ -1195,6 +1195,21 @@ typedef struct CPUArchState {
     target_ulong exception_base; /* ExceptionBase input to the core */
 } CPUMIPSState;
 
+#ifndef CONFIG_USER_ONLY
+/* Board-owned data-only fixture for one cached KSEG0 page. */
+typedef struct MIPSCacheFixture {
+    target_ulong kseg0_page;
+    hwaddr mmio_page;
+    void (*invalidate)(void *opaque, target_ulong offset);
+    void *opaque;
+} MIPSCacheFixture;
+
+enum {
+    MIPS_CACHE_HIT_INVALIDATE_D = 0x11,
+    MIPS_CACHE_HIT_WRITEBACK_INVALIDATE_D = 0x15,
+};
+#endif
+
 /**
  * MIPSCPU:
  * @env: #CPUMIPSState
@@ -1210,6 +1225,9 @@ struct ArchCPU {
 
     Clock *clock;
     Clock *count_div; /* Divider for CP0_Count clock */
+#ifndef CONFIG_USER_ONLY
+    const MIPSCacheFixture *cache_fixture;
+#endif
 
     /* Properties */
     bool is_big_endian;

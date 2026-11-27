@@ -14692,6 +14692,14 @@ static bool decode_opc_legacy(CPUMIPSState *env, DisasContext *ctx)
     case OPC_CACHE:
         check_cp0_enabled(ctx);
         check_insn(ctx, ISA_MIPS3 | ISA_MIPS_R1);
+#ifndef CONFIG_USER_ONLY
+        if (env_archcpu(env)->cache_fixture &&
+            (rt == MIPS_CACHE_HIT_INVALIDATE_D ||
+             rt == MIPS_CACHE_HIT_WRITEBACK_INVALIDATE_D)) {
+            gen_cache_operation(ctx, rt, rs, imm);
+            break;
+        }
+#endif
         if (ctx->hflags & MIPS_HFLAG_ITC_CACHE) {
             gen_cache_operation(ctx, rt, rs, imm);
         }
