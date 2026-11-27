@@ -292,6 +292,8 @@ static void sdhci_reset(SDHCIState *s)
 
     timer_del(s->insert_timer);
     timer_del(s->transfer_timer);
+    timer_del(s->wire_timer);
+    s->wire_phase = 0;
 
     /*
      * Set all registers to 0. Capabilities/Version registers are not cleared
@@ -332,6 +334,83 @@ static void sdhci_poweron_reset(DeviceState *dev)
 static void sdhci_data_transfer(void *opaque);
 
 #define BLOCK_SIZE_MASK (4 * KiB - 1)
+
+static void sdhci_send_command(SDHCIState *s);
+
+static void sdhci_wire_arm(SDHCIState *s)
+{
+    if (s->wire_phase && s->wire_hz) {
+        uint64_t remaining = s->wire_cycles * NANOSECONDS_PER_SECOND -
+                             s->wire_fraction;
+
+        timer_mod(s->wire_timer, s->wire_last +
+                  DIV_ROUND_UP(remaining, s->wire_hz));
+    } else {
+        timer_del(s->wire_timer);
+    }
+}
+
+static void sdhci_wire_start(SDHCIState *s, unsigned phase, uint64_t cycles)
+{
+    s->wire_phase = phase;
+    s->wire_cycles = cycles;
+    s->wire_fraction = 0;
+    s->wire_last = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    sdhci_wire_arm(s);
+}
+
+static void sdhci_wire_sync(SDHCIState *s)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint64_t delta = now - s->wire_last;
+    uint64_t partial = delta % NANOSECONDS_PER_SECOND * s->wire_hz +
+                       s->wire_fraction;
+    uint64_t cycles = delta / NANOSECONDS_PER_SECOND * s->wire_hz +
+                      partial / NANOSECONDS_PER_SECOND;
+
+    s->wire_last = now;
+    if (!s->wire_phase) {
+        return;
+    }
+    s->wire_fraction = partial % NANOSECONDS_PER_SECOND;
+    if (cycles >= s->wire_cycles) {
+        unsigned phase = s->wire_phase;
+
+        s->wire_phase = 0;
+        if (phase == 1) {
+            s->prnsts &= ~SDHC_CMD_INHIBIT;
+            sdhci_send_command(s);
+        } else {
+            sdhci_data_transfer(s);
+        }
+    } else {
+        s->wire_cycles -= cycles;
+    }
+}
+
+static void sdhci_wire_tick(void *opaque)
+{
+    SDHCIState *s = opaque;
+
+    sdhci_wire_sync(s);
+    sdhci_wire_arm(s);
+}
+
+void sdhci_set_input_clock(SDHCIState *s, uint64_t hz)
+{
+    unsigned div = ((s->clkcon >> 8) & 255) | ((s->clkcon & 0xc0) << 2);
+
+    sdhci_wire_sync(s);
+    s->input_hz = hz;
+    s->wire_hz = (s->clkcon & SDHC_CLOCK_SDCLK_EN) ?
+                 hz / (div ? 2 * div : 1) : 0;
+    if (hz && (s->clkcon & SDHC_CLOCK_INT_EN)) {
+        s->clkcon |= SDHC_CLOCK_INT_STABLE;
+    } else {
+        s->clkcon &= ~SDHC_CLOCK_INT_STABLE;
+    }
+    sdhci_wire_arm(s);
+}
 
 static void sdhci_send_command(SDHCIState *s)
 {
@@ -386,7 +465,18 @@ static void sdhci_send_command(SDHCIState *s)
     if (!timeout && (s->blksize & BLOCK_SIZE_MASK) &&
         (s->cmdreg & SDHC_CMD_DATA_PRESENT)) {
         s->data_count = 0;
-        sdhci_data_transfer(s);
+        if (s->clocked) {
+            unsigned width = s->hostctl1 & 2 ? 4 : 1;
+            unsigned blocks = s->trnmod & SDHC_TRNS_BLK_CNT_EN ? s->blkcnt : 1;
+            unsigned block_cycles =
+                (s->blksize & BLOCK_SIZE_MASK) * 8 / width + 18;
+            uint64_t cycles = (uint64_t)block_cycles * MAX(1, blocks);
+
+            s->prnsts |= SDHC_DATA_INHIBIT;
+            sdhci_wire_start(s, 2, cycles);
+        } else {
+            sdhci_data_transfer(s);
+        }
     }
 }
 
@@ -993,7 +1083,7 @@ static void sdhci_data_transfer(void *opaque)
 
 static bool sdhci_can_issue_command(SDHCIState *s)
 {
-    if (!SDHC_CLOCK_IS_ON(s->clkcon) ||
+    if ((s->prnsts & SDHC_CMD_INHIBIT) || !SDHC_CLOCK_IS_ON(s->clkcon) ||
         (((s->prnsts & SDHC_DATA_INHIBIT) || s->stopped_state) &&
         ((s->cmdreg & SDHC_CMD_DATA_PRESENT) ||
         ((s->cmdreg & SDHC_CMD_RESPONSE) == SDHC_CMD_RSP_WITH_BUSY &&
@@ -1148,6 +1238,11 @@ static inline void sdhci_blkgap_write(SDHCIState *s, uint8_t value)
 
 static inline void sdhci_reset_write(SDHCIState *s, uint8_t value)
 {
+    if (value & (SDHC_RESET_ALL | SDHC_RESET_CMD | SDHC_RESET_DATA)) {
+        s->wire_phase = 0;
+        timer_del(s->wire_timer);
+        timer_del(s->transfer_timer);
+    }
     switch (value) {
     case SDHC_RESET_ALL:
         sdhci_reset(s);
@@ -1252,7 +1347,15 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
             break;
         }
 
-        sdhci_send_command(s);
+        if (s->clocked) {
+            unsigned response = s->cmdreg & SDHC_CMD_RESPONSE;
+            unsigned cycles = 48 + (response == 1 ? 136 : response ? 48 : 0);
+
+            s->prnsts |= SDHC_CMD_INHIBIT;
+            sdhci_wire_start(s, 1, cycles);
+        } else {
+            sdhci_send_command(s);
+        }
         break;
     case  SDHC_BDATA:
         if (sdhci_buff_access_is_sequential(s, offset - SDHC_BDATA)) {
@@ -1272,6 +1375,9 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
         }
         break;
     case SDHC_CLKCON:
+        if (s->clocked) {
+            sdhci_wire_sync(s);
+        }
         if (!(mask & 0xFF000000)) {
             sdhci_reset_write(s, value >> 24);
         }
@@ -1281,6 +1387,9 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
             s->clkcon |= SDHC_CLOCK_INT_STABLE;
         } else {
             s->clkcon &= ~SDHC_CLOCK_INT_STABLE;
+        }
+        if (s->clocked) {
+            sdhci_set_input_clock(s, s->input_hz);
         }
         break;
     case SDHC_NORINTSTS:
@@ -1425,6 +1534,7 @@ void sdhci_initfn(SDHCIState *s)
 {
     qbus_init(&s->sdbus, sizeof(s->sdbus), TYPE_SDHCI_BUS, DEVICE(s), "sd-bus");
 
+    s->wire_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sdhci_wire_tick, s);
     s->insert_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                    sdhci_raise_insertion_irq, s);
     s->transfer_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
@@ -1435,6 +1545,7 @@ void sdhci_initfn(SDHCIState *s)
 
 void sdhci_uninitfn(SDHCIState *s)
 {
+    timer_free(s->wire_timer);
     timer_free(s->insert_timer);
     timer_free(s->transfer_timer);
 

@@ -50,6 +50,13 @@ struct SDHCIState {
     QEMUTimer *transfer_timer;
     qemu_irq irq;
 
+    /* Optional SoC wire clock; legacy hosts retain their existing timing. */
+    bool clocked;
+    QEMUTimer *wire_timer;
+    uint64_t input_hz, wire_hz, wire_cycles, wire_fraction;
+    int64_t wire_last;
+    unsigned wire_phase; /* 0 idle, 1 command, 2 data */
+
     /* Registers cleared on reset */
     uint32_t sdmasysad;    /* SDMA System Address register */
     uint16_t blksize;      /* Host DMA Buff Boundary and Transfer BlkSize Reg */
@@ -107,6 +114,7 @@ struct SDHCIState {
     bool wp_inverted;
 };
 typedef struct SDHCIState SDHCIState;
+void sdhci_set_input_clock(SDHCIState *s, uint64_t hz);
 
 #define SDHCI_VENDOR_NONE       0
 #define SDHCI_VENDOR_FSL        2
