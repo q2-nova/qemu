@@ -90,6 +90,7 @@ static void axp_reset(DeviceState *dev)
     axp_update_charge_status(s);
     s->reg[0x03] = 0x4a;        /* chip ID */
     axp_set_vbat(s, 3900);
+    x2000_touchscreen_set_supply(false);
     s->reg[0xa4] = 80;          /* state of charge, % */
     s->ptr = 0;
     s->have_ptr = false;
@@ -138,6 +139,10 @@ static int axp_send(I2CSlave *i2c, uint8_t data)
                           data);
             qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
         }
+        break;
+    case 0x90:                 /* LDO0 enable, ALDO3 supplies touchscreen */
+        s->reg[s->ptr] = data;
+        x2000_touchscreen_set_supply(data & (1 << 2));
         break;
     case 0x48 ... 0x4a:         /* IRQ status: write 1 to clear */
         s->reg[s->ptr] &= ~data;

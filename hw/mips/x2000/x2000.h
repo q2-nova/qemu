@@ -132,6 +132,7 @@ void x2000_wheel_spin(int from, int to, int ms);
 void x2000_wheel_reset(int level);
 void x2000_touchscreen_create(I2CBus *bus, X2000Gpio *gpio);
 void x2000_touchscreen_reset(int level);
+void x2000_touchscreen_set_supply(bool powered);
 bool x2000_touchscreen_contact(bool down, int x, int y);
 
 /* power.c */

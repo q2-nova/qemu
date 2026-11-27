@@ -28,6 +28,7 @@ static void qemu_log_mask(int mask,const char *format,...) { (void)mask; (void)f
 static void qemu_system_shutdown_request(int cause) { assert(cause==1); }
 static bool cable;
 static bool x2000_usb_cable_present(void) { return cable; }
+static void x2000_touchscreen_set_supply(bool powered) { (void)powered; }
 '''
 MAIN = r'''
 int main(void) {

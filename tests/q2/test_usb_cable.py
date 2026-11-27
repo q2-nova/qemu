@@ -43,6 +43,7 @@ typedef struct { uint8_t reg[256], ptr; bool have_ptr; uint8_t seen[32]; } X2000
 static bool cable;
 static bool x2000_usb_cable_present(void) __attribute__((unused));
 static bool x2000_usb_cable_present(void) { return cable; }
+static void x2000_touchscreen_set_supply(bool powered) { (void)powered; }
 '''
     status = function(source, 'axp_update_charge_status') if 'static void axp_update_charge_status(' in source else ''
     body = shim + function(source, 'axp_set_vbat') + '\n' + status + '\n' + function(source, 'axp_reset') + '''

@@ -34,6 +34,8 @@ typedef struct {
     uint16_t checksum;
     int irq_port, irq_pin;
     bool touchscreen;
+    bool normal_mode;
+    bool powered;
     bool down;
     uint16_t x, y;
     uint8_t pos;
@@ -67,7 +69,7 @@ struct X2000Cst816 {
 static void cst_power(Cst816State *dev)
 {
     if (dev->touchscreen) {
-        if (!dev->reset_level) {
+        if (!dev->powered || !dev->reset_level) {
             x2000_power_set(dev->power, "reset",
                             x2000_power_param("touchscreen_reset_ma"));
         } else if (dev->down) {
@@ -106,6 +108,7 @@ static void cst_clear(Cst816State *dev)
     dev->pos = 0;
     dev->down = false;
     dev->in_boot = false;
+    dev->normal_mode = false;
     dev->window_end = 0;
     for (int i = 0; i < ARRAY_SIZE(endpoints); i++) {
         X2000Cst816 *endpoint = endpoints[i];
@@ -138,7 +141,7 @@ bool x2000_touchscreen_contact(bool down, int x, int y)
 {
     bool moved = x >= 0 && (x != panel.x || y != panel.y);
 
-    if (!panel.reset_level || panel.in_boot) {
+    if (!panel.powered || !panel.reset_level || panel.in_boot || !panel.normal_mode) {
         return !down;
     }
     if (x >= 0) {
@@ -271,11 +274,25 @@ void x2000_touchscreen_reset(int level)
     cst_reset(&panel, level);
 }
 
+void x2000_touchscreen_set_supply(bool powered)
+{
+    if (panel.powered == powered) {
+        return;
+    }
+    panel.powered = powered;
+    if (!powered && panel.app) {
+        cst_clear(&panel);
+    }
+    if (panel.app) {
+        cst_power(&panel);
+    }
+}
+
 static bool cst_present(X2000Cst816 *s)
 {
     Cst816State *dev = s->dev;
 
-    if (!dev->reset_level) {
+    if (!dev->reset_level || (dev->touchscreen && !dev->powered)) {
         return false;
     }
     if (s->boot) {
@@ -297,10 +314,22 @@ static int cst_event(I2CSlave *i2c, enum i2c_event event)
     case I2C_START_RECV:
         s->nread = 0;
         if (dev->touchscreen && !s->boot) {
+            if (!dev->normal_mode && s->ptr < PANEL_REPORT_SIZE) {
+                return -1;
+            }
             panel_report(s);
         }
         return cst_present(s) ? 0 : -1;
     case I2C_FINISH:
+        if (dev->touchscreen && !s->boot && s->ncmd == 2 && s->cmd[0] == 0xe5) {
+            dev->normal_mode = s->cmd[1] == 0;
+            if (!dev->normal_mode) {
+                dev->down = false;
+                timer_del(&dev->pulse);
+                cst_pulse_end(dev);
+                cst_power(dev);
+            }
+        }
         if (s->boot && s->ncmd == 3) {
             uint32_t c = s->cmd[0] << 16 | s->cmd[1] << 8 | s->cmd[2];
 
@@ -343,7 +372,7 @@ static int cst_send(I2CSlave *i2c, uint8_t data)
         }
     } else if (s->ncmd == 1) {
         s->ptr = data;
-    } else {
+    } else if (!(s->dev->touchscreen && s->cmd[0] == 0xe5 && s->ncmd == 2)) {
         qemu_log_mask(LOG_UNIMP, "cst816: write reg 0x%02x = 0x%02x\n",
                       s->cmd[0] + s->ncmd - 2, data);
     }

@@ -5,6 +5,7 @@ import argparse
 import json
 
 import energy_qtest
+from panel_bus import set_panel_normal, set_panel_supply
 import math
 from pathlib import Path
 import struct
@@ -80,7 +81,7 @@ def workload(qt, ctl, checks):
     check('independent sources begin in expected states',
           all(start[name]['state'] == state for name, state in {
               'panel': 'off', 'backlight': 'off', 'display-update': 'idle',
-              'display-scanout': 'idle', 'touchscreen': 'scan', 'wheel': 'scan',
+              'display-scanout': 'idle', 'touchscreen': 'reset', 'wheel': 'scan',
           }.items()))
     dcs(0x11)
     check('DCS sleep exit leaves an awake blank panel', report()['panel']['state'] == 'blank')
@@ -212,6 +213,8 @@ def workload(qt, ctl, checks):
     check('panel reset clears display and suppresses DCS wake', report()['panel']['state'] == 'off')
     pin(0, 13, True)
 
+    set_panel_supply(write, True)
+    set_panel_normal(write, step)
     before = report()
     control('touchscreen down')
     step(PERIOD)
@@ -228,6 +231,7 @@ def workload(qt, ctl, checks):
     check('PA14 assertion removes touch current, with wheel unaffected',
           report()['touchscreen']['state'] == 'reset' and report()['wheel']['state'] == 'scan')
     pin(0, 14, True)
+    set_panel_normal(write, step)
     check('PA14 deassertion leaves no stale touch', report()['touchscreen']['state'] == 'scan')
 
     control('wheel spin 1 200 100')

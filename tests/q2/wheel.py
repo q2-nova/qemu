@@ -14,6 +14,8 @@ import subprocess
 import time
 import uuid
 
+from panel_bus import set_panel_supply
+
 ROOT = Path(__file__).resolve().parents[2]
 BASE = 0x10052000
 
@@ -225,6 +227,9 @@ def main():
         reset_pin(0)
         reset_pin(1)
         base = BASE + 0x1000  # Separate touchscreen on I2C3.
+        check('without ALDO3 neither panel address acknowledges',
+              regread(0xa7) is None and regread(0xa003, boot=True) is None)
+        set_panel_supply(write, True)
         check('touchscreen boot address refuses wheel reset',
               regread(0xa003, boot=True) is None)
         step(30_000_000)
@@ -244,6 +249,14 @@ def main():
               and regread(0xa008, 2, boot=True) == [0x25, 0xb9])
         check('panel application endpoint unavailable until boot exits',
               regread(0, 15) is None and bootcmd([0xa0, 6, 0xee]) == 0)
+        check('panel app identity is reachable before normal mode',
+              regread(0xa7, 4) == [0xb6, 2, 1, 0])
+        control('touchscreen down 319 374', 'error: touchscreen unavailable during reset or boot')
+        check('reset-only startup has no report or PA15 edge',
+              regread(0, 15) is None and irq_high(0, 15))
+        select(0x15)
+        check('stock normal mode admits an idle application report',
+              send([0xe5, 0]) == 0 and regread(2) == [0])
         control('touchscreen down 319 374')
         check('touchscreen down asserts PA15 alone', not irq_high(0, 15) and irq_high())
         check('retail report contains one contact with full 12-bit coordinates',
@@ -261,9 +274,16 @@ def main():
               not irq_high(0, 15) and regread(0, 7) == [0, 0, 0, 0x40, 0, 0, 0])
         control('touchscreen down 320 0',
                 'error: usage: touchscreen down [X(0-319) Y(0-374)]|up')
+        select(0x15)
+        check('stock standby disables report reads', send([0xe5, 3]) == 0
+              and regread(0, 15) is None)
+        control('touchscreen down', 'error: touchscreen unavailable during reset or boot')
+        set_panel_supply(write, False)
+        check('ALDO3 release cancels panel reports and leaves the wheel independent',
+              regread(0xa7) is None and irq_high(0, 15) and irq_high())
         qmp('system_reset')
-        check('machine reset restores the panel IRQ and clears contact',
-              irq_high(0, 15) and regread(2) == [0])
+        check('machine reset leaves the panel supply disabled',
+              irq_high(0, 15) and regread(2) is None)
 
         result['pass'] = True
     except Exception as e:
