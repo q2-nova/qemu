@@ -229,6 +229,14 @@ static gboolean serial_watch_cb(void *do_not_use, GIOCondition cond,
     return G_SOURCE_REMOVE;
 }
 
+static void serial_tx_observe(SerialState *s, bool active, uint64_t duration)
+{
+    if (s->tx_observe) {
+        s->tx_observe(active && !(s->mcr & UART_MCR_LOOP),
+                      s->mcr & UART_MCR_LOOP ? 0 : duration);
+    }
+}
+
 static void serial_xmit(SerialState *s)
 {
     if (s->clock_gated || (s->clocked_tx && timer_pending(s->tx_timer))) {
@@ -260,6 +268,7 @@ static void serial_xmit(SerialState *s)
             if (!s->tx_ready) {
                 timer_mod(s->tx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                           s->char_transmit_time);
+                serial_tx_observe(s, true, 0);
                 return;
             }
         }
@@ -297,6 +306,7 @@ static void serial_tx_tick(void *opaque)
 {
     SerialState *s = opaque;
 
+    serial_tx_observe(s, false, s->char_transmit_time);
     s->tx_ready = true;
     serial_xmit(s);
 }
@@ -316,10 +326,12 @@ void serial_set_clock_enabled(SerialState *s, bool enabled)
                           MAX(1, timer_expire_time_ns(s->fifo_timeout_timer) -
                               now) : 0;
         timer_del(s->tx_timer);
+        serial_tx_observe(s, false, 0);
         timer_del(s->fifo_timeout_timer);
     } else {
         if (s->tx_remaining) {
             timer_mod(s->tx_timer, now + s->tx_remaining);
+            serial_tx_observe(s, true, 0);
         } else if (!(s->lsr & UART_LSR_TEMT)) {
             serial_xmit(s);
         }
@@ -932,6 +944,7 @@ static void serial_reset(void *opaque)
     timer_del(s->fifo_timeout_timer);
     timer_del(s->modem_status_poll);
     timer_del(s->tx_timer);
+    serial_tx_observe(s, false, 0);
     s->clock_gated = s->tx_loaded = s->tx_ready = false;
     s->tx_remaining = s->rx_remaining = 0;
 

@@ -64,6 +64,8 @@ struct SerialState {
     /* Optional SoC clocking; legacy machines retain immediate TX. */
     bool clocked_tx, clock_gated, tx_loaded, tx_ready;
     QEMUTimer *tx_timer;
+    /* Physical shift starts and stops, with completed duration when available. */
+    void (*tx_observe)(bool active, uint64_t character_ns);
     int64_t tx_remaining, rx_remaining;
 
     /* Time when the last byte was successfully sent out of the tsr */
