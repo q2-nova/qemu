@@ -335,6 +335,25 @@ static void sdhci_data_transfer(void *opaque);
 
 #define BLOCK_SIZE_MASK (4 * KiB - 1)
 
+/* Host test hook: use real SDHCI error status, never guest-only registers. */
+static bool sdhci_test_error(SDHCIState *s, bool data)
+{
+    uint16_t error = s->inject_error ? s->inject_error(s, data) : 0;
+
+    if (!error) {
+        return false;
+    }
+    s->prnsts &= ~(SDHC_CMD_INHIBIT | SDHC_DATA_INHIBIT |
+                  SDHC_DAT_LINE_ACTIVE | SDHC_DOING_READ | SDHC_DOING_WRITE |
+                  SDHC_DATA_AVAILABLE | SDHC_SPACE_AVAILABLE);
+    s->errintsts |= error & s->errintstsen;
+    if (s->errintsts) {
+        s->norintsts |= SDHC_NIS_ERR;
+    }
+    sdhci_update_irq(s);
+    return true;
+}
+
 static void sdhci_send_command(SDHCIState *s);
 
 static void sdhci_wire_arm(SDHCIState *s)
@@ -423,6 +442,9 @@ static void sdhci_send_command(SDHCIState *s)
     s->acmd12errsts = 0;
     request.cmd = s->cmdreg >> 8;
     request.arg = s->argument;
+    if (sdhci_test_error(s, false)) {
+        return;
+    }
 
     trace_sdhci_send_command(request.cmd, request.arg);
     rlen = sdbus_do_command(&s->sdbus, &request, response, sizeof(response));
@@ -1034,6 +1056,9 @@ static void sdhci_data_transfer(void *opaque)
 {
     SDHCIState *s = (SDHCIState *)opaque;
 
+    if (sdhci_test_error(s, true)) {
+        return;
+    }
     if (s->trnmod & SDHC_TRNS_DMA) {
         switch (SDHC_DMA_TYPE(s->hostctl1)) {
         case SDHC_CTRL_SDMA:
