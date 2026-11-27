@@ -21,6 +21,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bitops.h"
 #include "qemu/main-loop.h"
 #include "hw/irq.h"
 #include "system/kvm.h"
@@ -37,6 +38,19 @@ static void cpu_mips_irq_request(void *opaque, int irq, int level)
     }
 
     BQL_LOCK_GUARD();
+
+    if (mips_cpu_is_xburst0(env)) {
+        /* INTC, PDMA channel, PDMA soft interrupt levels. */
+        if (irq >= 2 && irq <= 4) {
+            env->CP0_IntCtl = deposit32(env->CP0_IntCtl, irq - 2, 1, !!level);
+            if (env->CP0_IntCtl) {
+                cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+            } else {
+                cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+            }
+        }
+        return;
+    }
 
     if (level) {
         env->CP0_Cause |= 1 << (irq + CP0Ca_IP);

@@ -8512,6 +8512,36 @@ static void gen_cp0(CPUMIPSState *env, DisasContext *ctx, uint32_t opc,
     const char *opn = "ldst";
 
     check_cp0_enabled(ctx);
+    if (mips_cpu_is_xburst0(env)) {
+        unsigned sel = ctx->opcode & 7;
+
+        switch (opc) {
+        case OPC_MFC0:
+        case OPC_MTC0:
+            if (rd == 13 && sel == 1) {
+                /* Security mode is inactive: SeCause always reads zero. */
+                if (opc == OPC_MFC0 && rt != 0) {
+                    tcg_gen_movi_tl(cpu_gpr[rt], 0);
+                }
+                return;
+            }
+            if ((rd == 12 || rd == 13) && sel <= 1) {
+                if (opc == OPC_MTC0 && (rd == 13 || sel == 1)) {
+                    /* Cause and IntCtl are read-only. */
+                    return;
+                }
+            } else if (sel != 0 || (rd != 14 && rd != 24 && rd != 30)) {
+                goto die;
+            }
+            /* CP0 register 24, SePC, reuses QEMU's DEPC storage. */
+            break;
+        case OPC_ERET:
+        case OPC_WAIT:
+            break;
+        default:
+            goto die;
+        }
+    }
     switch (opc) {
     case OPC_MFC0:
         if (rt == 0) {

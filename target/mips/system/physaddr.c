@@ -129,6 +129,13 @@ int get_physical_address(CPUMIPSState *env, hwaddr *physical,
     /* effective address (modified for KVM T&E kernel segments) */
     target_ulong address = real_address;
 
+    if (mips_cpu_is_xburst0(env)) {
+        /* The board decodes the MCU's flat, private address space. */
+        *physical = (uint32_t)real_address;
+        *prot = PAGE_READ | PAGE_WRITE | PAGE_EXEC;
+        return TLBRET_MATCH;
+    }
+
     if (address <= USEG_LIMIT) {
         /* useg */
         uint16_t segctl;

@@ -78,6 +78,10 @@ void cpu_mips_store_status(CPUMIPSState *env, target_ulong val)
     }
 
     env->CP0_Status = (old & ~mask) | (val & mask);
+    if (mips_cpu_is_xburst0(env)) {
+        /* Status bits 25 and 26 are sticky until reset. */
+        env->CP0_Status |= val & 0x06000000;
+    }
 #if defined(TARGET_MIPS64)
     if ((env->CP0_Status ^ old) & (old & (7 << CP0St_UX))) {
         /* Access to at least one of the 64-bit segments has been disabled */

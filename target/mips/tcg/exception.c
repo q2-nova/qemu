@@ -70,7 +70,7 @@ void helper_wait(CPUMIPSState *env)
 {
     CPUState *cs = env_cpu(env);
 
-    if (mips_idle_notify) {
+    if (mips_idle_notify && !mips_cpu_is_xburst0(env)) {
         mips_idle_notify(cs, true, 0);
     }
     cs->halted = 1;

@@ -27,6 +27,8 @@
 #include "accel/tcg/cpu-ldst.h"
 #include "exec/log.h"
 #include "exec/helper-proto.h"
+#include "hw/resettable.h"
+#include "qemu/error-report.h"
 
 /* TLB management */
 static void r4k_mips_tlb_flush_extra(CPUMIPSState *env, int first)
@@ -1130,6 +1132,30 @@ void mips_cpu_do_interrupt(CPUState *cs)
     target_ulong offset;
     int cause = -1;
 
+    if (mips_cpu_is_xburst0(env)) {
+        if (cs->exception_index != EXCP_EXT_INTERRUPT) {
+            /* The manual defines only reset and IRQ entry in normal mode.
+             * Contain unsupported guest code on the MCU until PDMA reset. */
+            error_report("XBurst0 halted: unsupported exception %s at "
+                         TARGET_FMT_lx, mips_exception_name(cs->exception_index),
+                         env->active_tc.PC);
+            env->xburst0_faulted = true;
+            cpu_interrupt(cs, CPU_INTERRUPT_HALT);
+            return;
+        }
+        env->CP0_EPC = exception_resume_pc(env);
+        env->CP0_Cause = (env->hflags & MIPS_HFLAG_BMASK) ? 1U << CP0Ca_BD : 0;
+        env->CP0_Status |= 1 << CP0St_EXL;
+        env->hflags &= ~MIPS_HFLAG_BMASK;
+        env->active_tc.PC = (int32_t)0xf4000100;
+        compute_hflags(env);
+        qemu_log_mask(CPU_LOG_INT, "XBurst0 IRQ: EPC " TARGET_FMT_lx
+                      " Cause %08x IntCtl %x\n", env->CP0_EPC,
+                      env->CP0_Cause, env->CP0_IntCtl);
+        cs->exception_index = EXCP_NONE;
+        return;
+    }
+
     if (qemu_loglevel_mask(CPU_LOG_INT)
         && cs->exception_index != EXCP_EXT_INTERRUPT) {
         qemu_log("%s enter: PC " TARGET_FMT_lx " EPC " TARGET_FMT_lx
@@ -1443,6 +1469,10 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
     if (interrupt_request & CPU_INTERRUPT_HARD) {
         CPUMIPSState *env = cpu_env(cs);
 
+        if (mips_cpu_is_xburst0(env) &&
+            (env->xburst0_faulted || resettable_is_in_reset(OBJECT(cs)))) {
+            return false;
+        }
         if (cpu_mips_hw_interrupts_enabled(env) &&
             cpu_mips_hw_interrupts_pending(env)) {
             /* Raise it */

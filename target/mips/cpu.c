@@ -30,6 +30,7 @@
 #include "system/kvm.h"
 #include "system/qtest.h"
 #include "hw/qdev-properties.h"
+#include "hw/resettable.h"
 #include "hw/qdev-clock.h"
 #include "fpu_helper.h"
 #ifndef CONFIG_USER_ONLY
@@ -133,11 +134,23 @@ static vaddr mips_cpu_get_pc(CPUState *cs)
     return cpu->env.active_tc.PC;
 }
 
+bool mips_cpu_is_xburst0(const CPUMIPSState *env)
+{
+    return env->cpu_model->xburst0;
+}
+
 #if !defined(CONFIG_USER_ONLY)
 static bool mips_cpu_has_work(CPUState *cs)
 {
     CPUMIPSState *env = cpu_env(cs);
     bool has_work = false;
+
+    if (mips_cpu_is_xburst0(env)) {
+        return !env->xburst0_faulted && !resettable_is_in_reset(OBJECT(cs)) &&
+               (cs->interrupt_request & CPU_INTERRUPT_HARD) &&
+               cpu_mips_hw_interrupts_pending(env) &&
+               cpu_mips_hw_interrupts_enabled(env);
+    }
 
     /*
      * Prior to MIPS Release 6 it is implementation dependent if non-enabled
@@ -191,6 +204,13 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
     MIPSCPU *cpu = MIPS_CPU(cs);
     MIPSCPUClass *mcc = MIPS_CPU_GET_CLASS(obj);
     CPUMIPSState *env = &cpu->env;
+#ifndef CONFIG_USER_ONLY
+    target_ulong reset_pc = env->active_tc.PC;
+
+    if (env->hflags & MIPS_HFLAG_BMASK) {
+        reset_pc -= 4;
+    }
+#endif
 
     if (mcc->parent_phases.hold) {
         mcc->parent_phases.hold(obj, type);
@@ -334,7 +354,13 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
     /* Count register increments in debug mode, EJTAG version 1 */
     env->CP0_Debug = (1 << CP0DB_CNT) | (0x1 << CP0DB_VER);
 
-    cpu_mips_store_count(env, 1);
+    if (mips_cpu_is_xburst0(env)) {
+        env->CP0_ErrorEPC = reset_pc;
+        env->CP0_Status = 1 << CP0St_ERL;
+        env->CP0_IntCtl = 0;
+    } else {
+        cpu_mips_store_count(env, 1);
+    }
 
     if (ase_mt_available(env)) {
         int i;
@@ -487,7 +513,8 @@ static void mips_cpu_realizefn(DeviceState *dev, Error **errp)
         return;
     }
 
-    env->exception_base = (int32_t)0xBFC00000;
+    env->exception_base = mips_cpu_is_xburst0(env) ?
+                          (int32_t)0xf4000000 : (int32_t)0xbfc00000;
 
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
     mmu_init(env, env->cpu_model);

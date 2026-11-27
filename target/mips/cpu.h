@@ -1170,6 +1170,8 @@ typedef struct CPUArchState {
     uint32_t CP0_TCStatus_rw_bitmask; /* Read/write bits in CP0_TCStatus */
     uint64_t insn_flags; /* Supported instruction set */
 
+    bool xburst0_faulted; /* no documented vector for this guest exception */
+
     /* Fields up to this point are cleared by a CPU reset */
     struct {} end_reset_fields;
 
@@ -1370,6 +1372,8 @@ void cpu_mips_clock_init(MIPSCPU *cpu);
 void mips_xburst2_set_features(CPUMIPSState *env, uint32_t value);
 
 #endif /* !CONFIG_USER_ONLY */
+
+bool mips_cpu_is_xburst0(const CPUMIPSState *env);
 
 /* helper.c */
 target_ulong exception_resume_pc(CPUMIPSState *env);

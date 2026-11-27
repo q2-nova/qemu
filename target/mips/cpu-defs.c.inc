@@ -465,6 +465,19 @@ const mips_def_t mips_defs[] =
         .insn_flags = CPU_MIPS32R5,
         .mmu_type = MMU_TYPE_R4000,
     },
+#if !defined(CONFIG_USER_ONLY) && !TARGET_BIG_ENDIAN
+    {
+        /* X2000 programming manual, sections 26.7.5–26.7.7. */
+        .name = "XBurst0",
+        .xburst0 = true,
+        .CCRes = 2,
+        .CP0_Status_rw_bitmask = 0x7,
+        .SEGBITS = 32,
+        .PABITS = 32,
+        .insn_flags = CPU_MIPS32R2,
+        .mmu_type = MMU_TYPE_NONE,
+    },
+#endif
     {
         /* FIXME:
          * Config3: VZ, CTXTC, CDMM, TL

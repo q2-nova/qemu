@@ -31,6 +31,7 @@ enum mips_mmu_types {
 
 struct mips_def_t {
     const char *name;
+    bool xburst0;
     int32_t CP0_PRid;
     int32_t CP0_Config0;
     int32_t CP0_Config1;
@@ -184,6 +185,10 @@ static inline bool cpu_mips_hw_interrupts_pending(CPUMIPSState *env)
     int32_t pending;
     int32_t status;
     bool r;
+
+    if (mips_cpu_is_xburst0(env)) {
+        return env->CP0_IntCtl != 0;
+    }
 
     pending = env->CP0_Cause & CP0Ca_IP_mask;
     status = env->CP0_Status & CP0Ca_IP_mask;
