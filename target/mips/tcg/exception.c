@@ -64,10 +64,15 @@ static void raise_exception(CPUMIPSState *env, uint32_t exception)
     do_raise_exception(env, exception, 0);
 }
 
+void (*mips_idle_notify)(CPUState *cs, bool idle, uint32_t ip);
+
 void helper_wait(CPUMIPSState *env)
 {
     CPUState *cs = env_cpu(env);
 
+    if (mips_idle_notify) {
+        mips_idle_notify(cs, true, 0);
+    }
     cs->halted = 1;
     cpu_reset_interrupt(cs, CPU_INTERRUPT_WAKE);
     /*
