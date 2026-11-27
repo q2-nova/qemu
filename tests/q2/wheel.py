@@ -7,6 +7,7 @@ No guest CPU executes. Protocols come from pristine hyn_slider.ko and hyn_touch.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -24,6 +25,7 @@ def main():
     args = ap.parse_args()
     kernel = args.kernel.resolve()
     binary = args.qemu.resolve()
+    os.chdir(ROOT)
     out = ROOT / 'build/qemu-x2000' / ('wh-test-' + uuid.uuid4().hex[:10])
     out.mkdir()
     name = out.name
@@ -48,7 +50,7 @@ def main():
                 raise RuntimeError((out / 'qemu.log').read_text())
             s = socket.socket(socket.AF_UNIX)
             try:
-                s.connect(str(out / filename))
+                s.connect(str((out / filename).relative_to(ROOT)))
                 s.settimeout(10)
                 sockets.append(s)
                 return s.makefile('rwb', buffering=0)
