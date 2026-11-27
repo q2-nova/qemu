@@ -53,6 +53,7 @@ struct SDHCIState {
     /* Optional SoC wire clock; legacy hosts retain their existing timing. */
     bool clocked;
     uint16_t (*inject_error)(struct SDHCIState *s, bool data);
+    void (*wire_activity)(struct SDHCIState *s);
     QEMUTimer *wire_timer;
     uint64_t input_hz, wire_hz, wire_cycles, wire_fraction;
     int64_t wire_last;

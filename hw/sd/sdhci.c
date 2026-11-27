@@ -268,6 +268,9 @@ static void sdhci_set_inserted(DeviceState *dev, bool level)
         }
         sdhci_update_irq(s);
     }
+    if (s->wire_activity) {
+        s->wire_activity(s);
+    }
 }
 
 static void sdhci_set_readonly(DeviceState *dev, bool level)
@@ -366,6 +369,9 @@ static void sdhci_wire_arm(SDHCIState *s)
                   DIV_ROUND_UP(remaining, s->wire_hz));
     } else {
         timer_del(s->wire_timer);
+    }
+    if (s->wire_activity) {
+        s->wire_activity(s);
     }
 }
 
