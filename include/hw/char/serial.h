@@ -63,6 +63,7 @@ struct SerialState {
 
     /* Optional SoC clocking; legacy machines retain immediate TX. */
     bool clocked_tx, clock_gated, tx_loaded, tx_ready;
+    bool ingenic_ume_irq;
     QEMUTimer *tx_timer;
     /* Physical shift starts and stops, with completed duration when available. */
     void (*tx_observe)(bool active, uint64_t character_ns);
@@ -88,6 +89,7 @@ typedef struct SerialState SerialState;
 
 void serial_set_clock_enabled(SerialState *s, bool enabled);
 void serial_enable_clocked_tx(SerialState *s, unsigned fifo_size);
+void serial_enable_ingenic_ume_irq(SerialState *s);
 
 extern const VMStateDescription vmstate_serial;
 extern const MemoryRegionOps serial_io_ops;

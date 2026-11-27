@@ -96,6 +96,7 @@
 #define UART_FCR_ITL_4      0xC0 /* 14 bytes ITL */
 
 #define UART_FCR_DMS        0x08    /* DMA Mode Select */
+#define UART_FCR_INGENIC_UME 0x10   /* Ingenic UART Module Enable */
 #define UART_FCR_XFR        0x04    /* XMIT Fifo Reset */
 #define UART_FCR_RFR        0x02    /* RCVR Fifo Reset */
 #define UART_FCR_FE         0x01    /* FIFO Enable */
@@ -118,6 +119,12 @@ static inline void recv_fifo_put(SerialState *s, uint8_t chr)
 static void serial_update_irq(SerialState *s)
 {
     uint8_t tmp_iir = UART_IIR_NO_INT;
+
+    if (s->ingenic_ume_irq && !(s->fcr & UART_FCR_INGENIC_UME)) {
+        s->iir = UART_IIR_NO_INT | (s->iir & 0xf0);
+        qemu_irq_lower(s->irq);
+        return;
+    }
 
     if ((s->ier & UART_IER_RLSI) && (s->lsr & UART_LSR_INT_ANY)) {
         tmp_iir = UART_IIR_RLSI;
@@ -488,7 +495,10 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
             fifo8_reset(&s->xmit_fifo);
         }
 
-        serial_write_fcr(s, val & 0xC9);
+        if (!s->ingenic_ume_irq) {
+            val &= ~UART_FCR_INGENIC_UME;
+        }
+        serial_write_fcr(s, val & (0xc9 | UART_FCR_INGENIC_UME));
         serial_update_irq(s);
         break;
     case 3:
@@ -929,6 +939,9 @@ static void serial_reset(void *opaque)
     s->rbr = 0;
     s->ier = 0;
     s->iir = UART_IIR_NO_INT;
+    if (s->ingenic_ume_irq) {
+        serial_write_fcr(s, 0);
+    }
     s->lcr = 0;
     s->lsr = UART_LSR_TEMT | UART_LSR_THRE;
     s->msr = UART_MSR_DCD | UART_MSR_DSR | UART_MSR_CTS;
@@ -1076,4 +1089,9 @@ void serial_enable_clocked_tx(SerialState *s, unsigned fifo_size)
     fifo8_destroy(&s->xmit_fifo);
     fifo8_create(&s->recv_fifo, fifo_size);
     fifo8_create(&s->xmit_fifo, fifo_size);
+}
+
+void serial_enable_ingenic_ume_irq(SerialState *s)
+{
+    s->ingenic_ume_irq = true;
 }
