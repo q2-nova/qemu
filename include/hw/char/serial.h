@@ -61,6 +61,11 @@ struct SerialState {
     guint watch_tag;
     bool wakeup;
 
+    /* Optional SoC clocking; legacy machines retain immediate TX. */
+    bool clocked_tx, clock_gated, tx_loaded, tx_ready;
+    QEMUTimer *tx_timer;
+    int64_t tx_remaining, rx_remaining;
+
     /* Time when the last byte was successfully sent out of the tsr */
     uint64_t last_xmit_ts;
     Fifo8 recv_fifo;
@@ -78,6 +83,9 @@ struct SerialState {
     MemoryRegion io;
 };
 typedef struct SerialState SerialState;
+
+void serial_set_clock_enabled(SerialState *s, bool enabled);
+void serial_enable_clocked_tx(SerialState *s, unsigned fifo_size);
 
 extern const VMStateDescription vmstate_serial;
 extern const MemoryRegionOps serial_io_ops;

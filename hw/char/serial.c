@@ -231,9 +231,12 @@ static gboolean serial_watch_cb(void *do_not_use, GIOCondition cond,
 
 static void serial_xmit(SerialState *s)
 {
+    if (s->clock_gated || (s->clocked_tx && timer_pending(s->tx_timer))) {
+        return;
+    }
     do {
         assert(!(s->lsr & UART_LSR_TEMT));
-        if (s->tsr_retry == 0) {
+        if (s->tsr_retry == 0 && !s->tx_loaded) {
             assert(!(s->lsr & UART_LSR_THRE));
 
             if (s->fcr & UART_FCR_FE) {
@@ -252,6 +255,14 @@ static void serial_xmit(SerialState *s)
             }
         }
 
+        if (s->clocked_tx) {
+            s->tx_loaded = true;
+            if (!s->tx_ready) {
+                timer_mod(s->tx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                          s->char_transmit_time);
+                return;
+            }
+        }
         if (s->mcr & UART_MCR_LOOP) {
             /* in loopback mode, say that we just received a char */
             serial_receive1(s, &s->tsr, 1);
@@ -272,6 +283,7 @@ static void serial_xmit(SerialState *s)
             }
         }
         s->tsr_retry = 0;
+        s->tx_loaded = s->tx_ready = false;
 
         /* Transmit another byte if it is already available. It is only
            possible when FIFO is enabled and not empty. */
@@ -279,6 +291,44 @@ static void serial_xmit(SerialState *s)
 
     s->last_xmit_ts = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->lsr |= UART_LSR_TEMT;
+}
+
+static void serial_tx_tick(void *opaque)
+{
+    SerialState *s = opaque;
+
+    s->tx_ready = true;
+    serial_xmit(s);
+}
+
+void serial_set_clock_enabled(SerialState *s, bool enabled)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (s->clock_gated == !enabled) {
+        return;
+    }
+    s->clock_gated = !enabled;
+    if (!enabled) {
+        s->tx_remaining = timer_pending(s->tx_timer) ?
+                          MAX(1, timer_expire_time_ns(s->tx_timer) - now) : 0;
+        s->rx_remaining = timer_pending(s->fifo_timeout_timer) ?
+                          MAX(1, timer_expire_time_ns(s->fifo_timeout_timer) -
+                              now) : 0;
+        timer_del(s->tx_timer);
+        timer_del(s->fifo_timeout_timer);
+    } else {
+        if (s->tx_remaining) {
+            timer_mod(s->tx_timer, now + s->tx_remaining);
+        } else if (!(s->lsr & UART_LSR_TEMT)) {
+            serial_xmit(s);
+        }
+        if (s->rx_remaining && s->recv_fifo.num) {
+            timer_mod(s->fifo_timeout_timer, now + s->rx_remaining);
+        }
+        s->tx_remaining = s->rx_remaining = 0;
+        qemu_chr_fe_accept_input(&s->chr);
+    }
 }
 
 /* Setter for FCR.
@@ -297,13 +347,14 @@ static void serial_write_fcr(SerialState *s, uint8_t val)
             s->recv_fifo_itl = 1;
             break;
         case UART_FCR_ITL_2:
-            s->recv_fifo_itl = 4;
+            s->recv_fifo_itl = s->recv_fifo.capacity / 4;
             break;
         case UART_FCR_ITL_3:
-            s->recv_fifo_itl = 8;
+            s->recv_fifo_itl = s->recv_fifo.capacity / 2;
             break;
         case UART_FCR_ITL_4:
-            s->recv_fifo_itl = 14;
+            s->recv_fifo_itl = s->recv_fifo.capacity -
+                               (s->recv_fifo.capacity == 64 ? 4 : 2);
             break;
         }
     } else {
@@ -554,8 +605,11 @@ static uint64_t serial_ioport_read(void *opaque, hwaddr addr, unsigned size)
 
 static int serial_can_receive(SerialState *s)
 {
+    if (s->clock_gated) {
+        return 0;
+    }
     if(s->fcr & UART_FCR_FE) {
-        if (s->recv_fifo.num < UART_FIFO_LENGTH) {
+        if (s->recv_fifo.num < s->recv_fifo.capacity) {
             /*
              * Advertise (fifo.itl - fifo.count) bytes when count < ITL, and 1
              * if above. If UART_FIFO_LENGTH - fifo.count is advertised the
@@ -877,6 +931,9 @@ static void serial_reset(void *opaque)
     s->timeout_ipending = 0;
     timer_del(s->fifo_timeout_timer);
     timer_del(s->modem_status_poll);
+    timer_del(s->tx_timer);
+    s->clock_gated = s->tx_loaded = s->tx_ready = false;
+    s->tx_remaining = s->rx_remaining = 0;
 
     fifo8_reset(&s->recv_fifo);
     fifo8_reset(&s->xmit_fifo);
@@ -926,6 +983,7 @@ static void serial_realize(DeviceState *dev, Error **errp)
     s->modem_status_poll = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) serial_update_msl, s);
 
     s->fifo_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) fifo_timeout_int, s);
+    s->tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, serial_tx_tick, s);
     qemu_register_reset(serial_reset, s);
 
     qemu_chr_fe_set_handlers(&s->chr, serial_can_receive1, serial_receive1,
@@ -944,6 +1002,7 @@ static void serial_unrealize(DeviceState *dev)
     timer_free(s->modem_status_poll);
 
     timer_free(s->fifo_timeout_timer);
+    timer_free(s->tx_timer);
 
     fifo8_destroy(&s->recv_fifo);
     fifo8_destroy(&s->xmit_fifo);
@@ -994,3 +1053,14 @@ static void serial_register_types(void)
 }
 
 type_init(serial_register_types)
+
+/* Board setup only, before the guest starts accessing the UART. */
+void serial_enable_clocked_tx(SerialState *s, unsigned fifo_size)
+{
+    assert(fifo8_is_empty(&s->recv_fifo) && fifo8_is_empty(&s->xmit_fifo));
+    s->clocked_tx = true;
+    fifo8_destroy(&s->recv_fifo);
+    fifo8_destroy(&s->xmit_fifo);
+    fifo8_create(&s->recv_fifo, fifo_size);
+    fifo8_create(&s->xmit_fifo, fifo_size);
+}
