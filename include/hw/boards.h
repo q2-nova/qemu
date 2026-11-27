@@ -175,6 +175,7 @@ typedef struct {
  * MachineClass:
  * @deprecation_reason: If set, the machine is marked as deprecated. The
  *    string should provide some clear information about what to use instead.
+ * @auxiliary_cpus: board-owned CPUs outside the user-configurable SMP topology
  * @max_cpus: maximum number of CPUs supported. Default: 1
  * @min_cpus: minimum number of CPUs supported. Default: 1
  * @default_cpus: number of CPUs instantiated if none are specified. Default: 1
@@ -282,6 +283,7 @@ struct MachineClass {
     int max_cpus;
     int min_cpus;
     int default_cpus;
+    unsigned auxiliary_cpus;
     unsigned int no_serial:1,
         no_parallel:1,
         no_floppy:1,

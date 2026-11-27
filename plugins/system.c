@@ -18,7 +18,9 @@
 void qemu_plugin_fillin_mode_info(qemu_info_t *info)
 {
     MachineState *ms = MACHINE(qdev_get_machine());
+    unsigned extra = MACHINE_GET_CLASS(ms)->auxiliary_cpus;
+
     info->system_emulation = true;
-    info->system.smp_vcpus = ms->smp.cpus;
-    info->system.max_vcpus = ms->smp.max_cpus;
+    info->system.smp_vcpus = ms->smp.cpus + extra;
+    info->system.max_vcpus = ms->smp.max_cpus + extra;
 }

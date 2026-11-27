@@ -107,7 +107,7 @@ static int tcg_init_machine(AccelState *as, MachineState *ms)
          */
         if (mttcg_supported && !icount_enabled()) {
             s->mttcg_enabled = ON_OFF_AUTO_ON;
-            max_threads = ms->smp.max_cpus;
+            max_threads = ms->smp.max_cpus + MACHINE_GET_CLASS(ms)->auxiliary_cpus;
         } else {
             s->mttcg_enabled = ON_OFF_AUTO_OFF;
         }
@@ -117,7 +117,7 @@ static int tcg_init_machine(AccelState *as, MachineState *ms)
             warn_report("Guest not yet converted to MTTCG - "
                         "you may get unexpected results");
         }
-        max_threads = ms->smp.max_cpus;
+        max_threads = ms->smp.max_cpus + MACHINE_GET_CLASS(ms)->auxiliary_cpus;
         break;
     case ON_OFF_AUTO_OFF:
         break;
