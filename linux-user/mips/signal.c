@@ -21,6 +21,7 @@
 #include "user-internals.h"
 #include "signal-common.h"
 #include "linux-user/trace.h"
+#include "fpu_helper.h"
 
 # if defined(TARGET_ABI_MIPSO32)
 struct target_sigcontext {
@@ -86,6 +87,88 @@ struct target_rt_sigframe {
     struct target_ucontext rs_uc;
 };
 
+/* Linux MIPS uapi asm/ucontext.h: upper vector halves follow sigmask.
+ * Keep the guest ABI rather than an emulator-private saved-register stack;
+ * signal handlers may inspect or modify their context, including nested ones.
+ */
+#define TARGET_USED_EXTCONTEXT (1u << 3)
+#define TARGET_MSA_EXTCONTEXT_MAGIC 0x784d5341u
+#define TARGET_END_EXTCONTEXT_MAGIC 0x78454e44u
+struct target_msa_extcontext {
+    uint32_t magic, size;
+    uint64_t wr[32];
+    uint32_t csr, pad;
+    uint32_t end;
+};
+QEMU_BUILD_BUG_ON(offsetof(struct target_msa_extcontext, end) != 272);
+
+static size_t msa_sigframe_size(CPUMIPSState *env)
+{
+    return env->hflags & MIPS_HFLAG_MSA ?
+           sizeof(struct target_msa_extcontext) : 0;
+}
+
+static int save_msa_sigcontext(CPUMIPSState *env, abi_ulong addr)
+{
+    struct target_msa_extcontext *msa;
+    int i;
+
+    if (!(env->hflags & MIPS_HFLAG_MSA)) {
+        return 0;
+    }
+    msa = lock_user(VERIFY_WRITE, addr, sizeof(*msa), 0);
+    if (!msa) {
+        return -TARGET_EFAULT;
+    }
+    __put_user(TARGET_MSA_EXTCONTEXT_MAGIC, &msa->magic);
+    __put_user(offsetof(struct target_msa_extcontext, end), &msa->size);
+    for (i = 0; i < 32; i++) {
+        __put_user(env->active_fpu.fpr[i].wr.d[1], &msa->wr[i]);
+    }
+    __put_user(env->active_tc.msacsr, &msa->csr);
+    __put_user(0, &msa->pad);
+    __put_user(TARGET_END_EXTCONTEXT_MAGIC, &msa->end);
+    unlock_user(msa, addr, sizeof(*msa));
+    return 0;
+}
+
+static int restore_msa_sigcontext(CPUMIPSState *env,
+                                  struct target_sigcontext *sc, abi_ulong addr)
+{
+    struct target_msa_extcontext *msa;
+    uint32_t used, magic, size, end, csr;
+    int i;
+
+    __get_user(used, &sc->sc_used_math);
+    if (!(used & TARGET_USED_EXTCONTEXT)) {
+        return 0;
+    }
+    if (!(env->hflags & MIPS_HFLAG_MSA)) {
+        return -TARGET_EINVAL;
+    }
+    msa = lock_user(VERIFY_READ, addr, sizeof(*msa), 1);
+    if (!msa) {
+        return -TARGET_EFAULT;
+    }
+    __get_user(magic, &msa->magic);
+    __get_user(size, &msa->size);
+    __get_user(end, &msa->end);
+    if (magic != TARGET_MSA_EXTCONTEXT_MAGIC ||
+        size != offsetof(struct target_msa_extcontext, end) ||
+        end != TARGET_END_EXTCONTEXT_MAGIC) {
+        unlock_user(msa, addr, 0);
+        return -TARGET_EINVAL;
+    }
+    for (i = 0; i < 32; i++) {
+        __get_user(env->active_fpu.fpr[i].wr.d[1], &msa->wr[i]);
+    }
+    __get_user(csr, &msa->csr);
+    env->active_tc.msacsr = csr & MSACSR_MASK;
+    restore_msa_fp_status(env);
+    unlock_user(msa, addr, 0);
+    return 0;
+}
+
 /* Install trampoline to jump back from signal handler */
 static void install_sigtramp(uint32_t *tramp, unsigned int syscall)
 {
@@ -129,7 +212,8 @@ static inline void setup_sigcontext(CPUMIPSState *regs,
         __put_user(dsp, &sc->sc_dsp);
     }
 
-    __put_user(1, &sc->sc_used_math);
+    __put_user(1 | ((regs->hflags & MIPS_HFLAG_MSA) ?
+                    2 | TARGET_USED_EXTCONTEXT : 0), &sc->sc_used_math);
 
     for (i = 0; i < 32; ++i) {
         __put_user(regs->active_fpu.fpr[i].d, &sc->sc_fpregs[i]);
@@ -203,13 +287,17 @@ void setup_frame(int sig, struct target_sigaction * ka,
     abi_ulong frame_addr;
     int i;
 
-    frame_addr = get_sigframe(ka, regs, sizeof(*frame));
+    frame_addr = get_sigframe(ka, regs, sizeof(*frame) + msa_sigframe_size(regs));
     trace_user_setup_frame(regs, frame_addr);
     if (!lock_user_struct(VERIFY_WRITE, frame, frame_addr, 0)) {
         goto give_sigsegv;
     }
 
     setup_sigcontext(regs, &frame->sf_sc);
+    if (save_msa_sigcontext(regs, frame_addr + sizeof(*frame))) {
+        unlock_user_struct(frame, frame_addr, 0);
+        goto give_sigsegv;
+    }
 
     for(i = 0; i < TARGET_NSIG_WORDS; i++) {
         __put_user(set->sig[i], &frame->sf_mask.sig[i]);
@@ -263,6 +351,11 @@ long do_sigreturn(CPUMIPSState *regs)
     set_sigmask(&blocked);
 
     restore_sigcontext(regs, &frame->sf_sc);
+    if (restore_msa_sigcontext(regs, &frame->sf_sc,
+                               frame_addr + sizeof(*frame))) {
+        unlock_user_struct(frame, frame_addr, 0);
+        goto badframe;
+    }
 
 #if 0
     /*
@@ -297,7 +390,7 @@ void setup_rt_frame(int sig, struct target_sigaction *ka,
     abi_ulong frame_addr;
     int i;
 
-    frame_addr = get_sigframe(ka, env, sizeof(*frame));
+    frame_addr = get_sigframe(ka, env, sizeof(*frame) + msa_sigframe_size(env));
     trace_user_setup_rt_frame(env, frame_addr);
     if (!lock_user_struct(VERIFY_WRITE, frame, frame_addr, 0)) {
         goto give_sigsegv;
@@ -310,6 +403,9 @@ void setup_rt_frame(int sig, struct target_sigaction *ka,
     target_save_altstack(&frame->rs_uc.tuc_stack, env);
 
     setup_sigcontext(env, &frame->rs_uc.tuc_mcontext);
+    if (save_msa_sigcontext(env, frame_addr + sizeof(*frame))) {
+        goto give_sigsegv;
+    }
 
     for (i = 0; i < TARGET_NSIG_WORDS; i++) {
         __put_user(set->sig[i], &frame->rs_uc.tuc_sigmask.sig[i]);
@@ -364,6 +460,11 @@ long do_rt_sigreturn(CPUMIPSState *env)
     set_sigmask(&blocked);
 
     restore_sigcontext(env, &frame->rs_uc.tuc_mcontext);
+    if (restore_msa_sigcontext(env, &frame->rs_uc.tuc_mcontext,
+                               frame_addr + sizeof(*frame))) {
+        unlock_user_struct(frame, frame_addr, 0);
+        goto badframe;
+    }
     target_restore_altstack(&frame->rs_uc.tuc_stack, env);
 
     env->active_tc.PC = env->CP0_EPC;
