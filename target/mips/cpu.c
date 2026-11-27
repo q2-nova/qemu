@@ -143,12 +143,14 @@ static bool mips_cpu_has_work(CPUState *cs)
      * Prior to MIPS Release 6 it is implementation dependent if non-enabled
      * interrupts wake-up the CPU, however most of the implementations only
      * check for interrupts that can be taken. For pre-release 6 CPUs,
-     * check for CP0 Config7 'Wait IE ignore' bit.
+     * check for CP0 Config7 'Wait IE ignore' bit. XBurst2 has no Config7;
+     * its Core PM Status.IE definition explicitly permits wake with IE clear.
      */
     if ((cs->interrupt_request & CPU_INTERRUPT_HARD) &&
         cpu_mips_hw_interrupts_pending(env)) {
         if (cpu_mips_hw_interrupts_enabled(env) ||
             (env->CP0_Config7 & (1 << CP0C7_WII)) ||
+            ((env->CP0_PRid & 0x00ffff00) == 0x00132000) ||
             (env->insn_flags & ISA_MIPS_R6)) {
             has_work = true;
         }
