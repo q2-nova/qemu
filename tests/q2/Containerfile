@@ -6,6 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libglib2.0-dev libpixman-1-dev zlib1g-dev libfdt-dev \
       libslirp-dev flex bison device-tree-compiler squashfs-tools \
       exfatprogs mtools gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu \
+      libc6-dev-mipsel-cross \
       u-boot-tools file python3-pil dosfstools fdisk gdb socat \
       bc cpio kmod xz-utils lzop libssl-dev libelf-dev rsync \
     && rm -rf /var/lib/apt/lists/*
