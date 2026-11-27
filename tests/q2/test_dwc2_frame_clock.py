@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual DWC2 frame/microframe clock controls; caller holds QEMU lease.
+"""Actual DWC2 frame/microframe clock controls.
 
 This selects an explicit digital host fixture. It is not board role, VBUS,
 analog/current, Linux USB-audio or audible playback qualification.

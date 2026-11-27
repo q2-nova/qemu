@@ -31,7 +31,7 @@
  *   wheel spin FROM TO MS                   slide FROM->TO over MS (10 ms scan)
  *
  * Buttons (keyboard_gpio_add.sh): PE31 power, PB17 down, PB16 previous,
- * PB18 up are active low; PE26 next is active high. Jacks (device.md): PA07
+ * PB18 up are active low; PE26 next is active high. Jacks: PA07
  * 3.5 mm and PA08 4.4 mm, 0 = plugged.
  */
 #include "qemu/osdep.h"

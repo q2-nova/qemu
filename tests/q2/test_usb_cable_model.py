@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paused actual-model USB/PMIC board-wire controls; caller holds QEMU lease."""
+"""Paused actual-model USB/PMIC board-wire controls."""
 import argparse
 import hashlib
 import json

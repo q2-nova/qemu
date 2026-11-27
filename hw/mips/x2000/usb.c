@@ -8,10 +8,12 @@
  *
  * Controller: the register map and buffer-DMA behaviour expected by the
  * kernel's dwc2 gadget driver (Linux drivers/usb/dwc2/hw.h and gadget.c in
- * the Ingenic SDK). Known identification fields follow the normal Q2 cached capability receipt;
- * unobserved fields retain explicitly synthetic compatibility values. Device
- * buffer and non-isochronous descriptor DMA use the guarded system address space. The device is a B-device
- * with a valid session while the cable is "plugged" (x2000_usb_plug).
+ * the Ingenic SDK). Identification fields that the Q2's dwc2 driver
+ * reports are reproduced; the others are synthetic compatibility values.
+ * Device buffer and non-isochronous descriptor DMA use the guarded system
+ * address space. The device is a B-device with a valid session while the
+ * cable is "plugged" (x2000_usb_plug). The machine is described in
+ * docs/system/mips/shanling-q2.rst.
  *
  * Host: after the gadget connects (DCTL soft-disconnect cleared) it signals
  * bus reset and high-speed enumeration, then runs control transfers on EP0
@@ -927,7 +929,7 @@ static uint64_t usb_read(void *opaque, hwaddr off, unsigned size)
     case GHWCFG1:
         return 0;
     case GHWCFG2:
-        return 0x228fe050; /* observed common geometry; see usb-core-model.md */
+        return 0x228fe050; /* internal DMA, 8 device EPs, 16 host channels */
     case GHWCFG3:
         return 0x0df800e8;
     case GHWCFG4:

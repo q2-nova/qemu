@@ -128,8 +128,8 @@ double x2000_pwm_duty(int c)
     if (!(s->en & (1u << c))) {
         return (s->reg[0x30 >> 2] >> (c + 16)) & 1;
     }
-    /* On the Q2 the display was dark at 100%; the primary's
-     * V0.17 snapshot had high=0/low=9375, differing from the provider's
+    /* On the Q2 the display was dark at 100%; a register read on the
+     * device had high=0/low=9375, differing from the provider's
      * predicted 9375/0. Stock avoids BOTH zero-phase cases via GPIO.
      * Conservatively hold initial level for an unrepresentable waveform;
      * low=0 electrical behavior remains a prediction to calibrate. This

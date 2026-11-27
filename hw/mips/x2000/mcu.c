@@ -168,8 +168,8 @@ static void pdma_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
         /* BCH status applies only to the special raw NAND channels. */
         s->dmcs = v & DMCS_SC_OFF;
         if ((v & 1) && !s->in_reset) {
-            /* V0.136 MCU reset clears a pending normal mailbox IRQ
-             * while preserving the latched MCU-written data word.
+            /* MCU reset clears a pending normal mailbox IRQ while
+             * preserving the latched MCU-written data word.
              */
             s->dmint &= ~DMINT_N_IP;
             drive_mailbox(s);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Actual paused Q2 model DDMA/control/DRAM guards; caller holds emulator lease.
+"""Actual paused Q2 model DDMA/control/DRAM guards.
 
-Generated RAM only, no owner data. This is device-controller digital proof,
+Generated RAM only, no device data. This is device-controller digital proof,
 not a Linux gadget integration, host audio, board supply or physical PM claim.
 """
 import argparse

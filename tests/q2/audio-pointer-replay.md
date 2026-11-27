@@ -30,17 +30,16 @@ ALSA127040; corrected code returns14244→14244→14248 and keeps ALSA109401 for
 incoherent pair. No live-kernel execution, analog or hardware qualification is
 claimed.
 
-Run with explicit fresh paths and the common emulator lock (the script owns it):
+`--kernel-control` names that kernel-side Python module. Run with fresh
+paths:
 
 ```sh
 python3 tests/q2/audio-pointer-replay.py \
-  --binary build/EXACT-EMULATOR/qemu-build/qemu-system-mipsel \
-  --kernel build/EXACT-IMAGE/xImage \
-  --kernel-control tests/perf/test_audio_pointer_monotonic.py \
+  --binary build/qemu-x2000/qemu-build/qemu-system-mipsel \
+  --kernel build/IMAGE/xImage \
+  --kernel-control PATH/test_audio_pointer_monotonic.py \
   --out build/FRESH-REPLAY
 ```
 
-Initial local replay01 retained a test setup failure: it enabled the FIFO flag
-without routing/format enable, so the existing `ch_enabled` predicate correctly
-remained false. Replay02 fixes only that negative fixture setup. Model output
-and the kernel fixtures remain independently hash-bound.
+The result records the hashes of the binary, kernel image and kernel
+control.

@@ -436,7 +436,7 @@ static uint64_t cpm_read(void *opaque, hwaddr off, unsigned size)
          * No divider change in progress (bits 2:0 clear) and the four clock
          * mux switches settled (bits 31:28 set): the vendor SPL polls for
          * (CPCSR & 0xf0000007) == 0xf0000000 after writing CPCCR (Q2 SPL
-         * 0xb24024ec, read-only dump 2026-11-01).
+         * 0xb24024ec).
          */
         return 0xf0000000;
     }
@@ -545,7 +545,7 @@ static void cpm_reset(void *opaque)
 
 /* Board BootROM/loader handoff, deliberately separate from SoC reset defaults.
  * Same stock SPL bytes and the unchanged normal kernel preserve these bits.
- * Leased read-only Q2 snapshots: LCR=00001f00, OPCR=00701580; Linux manages
+ * Read-only reads on a Q2: LCR=00001f00, OPCR=00701580; Linux manages
  * USB SPENDN(7) itself. Do not infer timing units or analogue lock behavior.
  * This is called only at machine boot, never at a CCU CPU-reset wake.
  */

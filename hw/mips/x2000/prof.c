@@ -7,7 +7,8 @@
  * stock kernel's resume() stores thread_info + 8160 in kernelsp[cpu]
  * (0x80B93388 + 4 * cpu) at every context switch; thread_info->task is at
  * offset 0, and in task_struct pid is at +680 and comm at +960 (from
- * show_registers). These offsets belong to the V1.32 kernel.
+ * show_registers). These offsets belong to the Linux 5.10 kernel in
+ * Shanling's stock Q2 firmware; another kernel build needs its own.
  *
  * With -icount the virtual clock advances with instructions, so samples are
  * proportional to instructions executed; without it they measure emulated

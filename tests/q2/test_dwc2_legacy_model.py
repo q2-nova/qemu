@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Default8-channel DWC2 behavior/v1 VMState controls; caller holds QEMU lease.
+"""Default 8-channel DWC2 behavior/v1 VMState controls.
 
 The explicit legacy component fixture leaves upstream identity, channel count
 and clock defaults intact. This checks DWC2 state only, not full Q2 migration

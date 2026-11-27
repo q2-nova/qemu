@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generated actual-Q2 DWC2 host component controls; caller holds QEMU lease.
+"""Generated actual-Q2 DWC2 host component controls.
 
 This selects an explicit digital host fixture. It is not board role, VBUS,
 analog/current, Linux USB-audio or audible playback qualification.

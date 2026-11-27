@@ -3,7 +3,7 @@
 
 Explicit generated USB device holds packets on a virtual timer; this tests the
 controller with genuine USB_RET_ASYNC/cancel/completion, not physical audio.
-Caller holds the common emulator lease; no CPU or owner data is involved.
+No guest CPU runs and no device data is involved.
 """
 import argparse
 import hashlib

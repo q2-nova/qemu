@@ -24,12 +24,12 @@ def workload(qt, _ctl, checks):
 
     check('firmware header initially has no ring pointer',
           qtest(f'readl {TCSM + 0x14:#x}') == 0)
-    # V1.32 libmcu-bare header offset 0x14 addresses the write ring.
+    # In the stock firmware's libmcu-bare, header offset 0x14 addresses the write ring.
     ring_pointer = MCU_BASE + 0x3CE0
     qtest(f'writel {TCSM + 0x14:#x} {ring_pointer:#x}')
     uploaded_pointer = qtest(f'readl {TCSM + 0x14:#x}')
     check('host reads the uploaded MCU firmware header', uploaded_pointer == ring_pointer)
-    # V1.32 soc_mcu.ko mcu_write_data adds 0x1f422000 and uses KSEG1.
+    # The stock firmware's soc_mcu.ko mcu_write_data adds 0x1f422000 and uses KSEG1.
     ring = (uploaded_pointer + 0x1F422000) & 0x1FFFFFFF
     check('stock driver lands in the uploaded TCSM', ring == TCSM + 0x3CE0)
     check('ring metadata defaults to empty without MCU execution',

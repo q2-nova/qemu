@@ -133,7 +133,7 @@ static void wifi_tail_done(void *opaque)
     }
 }
 
-/* V0.136 RTL8733BS settled STA, stock slow transition, wifi_spec=0.
+/* RTL8733BS settled STA, stock slow transition, wifi_spec=0.
  * The replay counts driver-equivalent observations from the separate
  * command path. Ethernet USB control traffic supplies none of these. */
 #define WATCHDOG_NS (2 * NANOSECONDS_PER_SECOND)

@@ -230,7 +230,7 @@ def main():
         step(3_500_000)
         check('stock cyclic ring wraps repeatedly', pos() == 0x200060)
         before = len(wav_frames())
-        # Replay the V0.136 Q2 driver probe: 4 KiB, 32-byte bursts, with a
+        # Replay the Q2 kernel driver's probe: 4 KiB, 32-byte bursts, with a
         # valid second descriptor. Check the endpoint independently of the IRQ.
         def period_ring(control, irq_enable):
             reset()

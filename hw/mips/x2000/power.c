@@ -13,11 +13,11 @@
  * readings once a second, so the stock fuel-gauge path and the device-side
  * A/B harness see the modelled battery.
  *
- * Coefficients are battery-equivalent estimates. Historical whole-board
- * USB contrasts inform the quiet, wired-audio and display priors. The
- * per-core active estimate comes from battery voltage sag and assumed R0.
- * See docs/qemu-energy-model.md for the scope of each observation and the
- * measurements still required. The power-model machine property accepts
+ * Coefficients are battery-equivalent estimates. Whole-board USB input
+ * contrasts measured on the device inform the quiet, wired-audio and
+ * display priors. The per-core active estimate comes from battery voltage
+ * sag and assumed R0. docs/system/mips/shanling-q2.rst gives the
+ * provenance of each parameter. The power-model machine property accepts
  * coefficient overrides as name/value lines. Component energy in this
  * emulator is integrated on its virtual clock.
  */

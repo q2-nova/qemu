@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual peripheral DDMA RNDIS OUT boundary controls, generated endpoint stub.
 
-Caller holds emulator lease. No CPU/Linux or board/electrical claim. A generated
+No CPU/Linux or board/electrical claim. A generated
 USB gadget stub answers normal control requests; a real QEMU socket network
 backend then supplies one synthetic Ethernet frame to the actual host_bulk path.
 """

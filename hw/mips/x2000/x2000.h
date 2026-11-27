@@ -1,8 +1,9 @@
 /*
  * Ingenic X2000 (Shanling Q2) machine: shared declarations.
  *
- * Register layouts are taken from the stock Q2 V1.32 kernel's drivers
- * (disassembled; see docs/qemu.md), not from a datasheet.
+ * Register layouts follow the drivers of the kernel in Shanling's stock Q2
+ * firmware (Linux 5.10, disassembled), not a datasheet. The machine is
+ * described in docs/system/mips/shanling-q2.rst.
  */
 #ifndef HW_MIPS_X2000_H
 #define HW_MIPS_X2000_H
