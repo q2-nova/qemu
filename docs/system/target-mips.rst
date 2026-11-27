@@ -17,6 +17,9 @@ machine types are emulated:
 -  A MIPS Magnum R4000 machine \"magnum\". This machine needs the
    64-bit emulator.
 
+-  The Shanling Q2 portable music player \"q2\" (Ingenic X2000). This
+   machine needs the little-endian 32-bit emulator.
+
 The Malta emulation supports the following devices:
 
 -  Core board with MIPS 24Kf CPU and Galileo system controller
@@ -88,6 +91,14 @@ what the proprietary MIPS emulator uses for running Linux. It supports:
 -  PC style serial port
 
 -  MIPSnet network emulation
+
+Board-specific documentation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. toctree::
+   :maxdepth: 1
+
+   mips/shanling-q2
 
 .. include:: cpu-models-mips.rst.inc
 
