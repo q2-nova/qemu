@@ -1,0 +1,9 @@
+config MIPS_X2000
+    bool
+    default y
+    depends on MIPS && !TARGET_BIG_ENDIAN
+    select SERIAL_MM
+    select UNIMP
+    select BITBANG_I2C
+    select SDHCI
+    select SD

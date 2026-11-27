@@ -14,3 +14,5 @@ mips_ss.add(when: 'CONFIG_MIPS_BOSTON', if_true: files('boston.c'))
 endif
 
 hw_arch += {'mips': mips_ss}
+
+subdir('x2000')

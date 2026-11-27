@@ -93,3 +93,5 @@ config MIPS_BOSTON
 
 config FW_CFG_MIPS
     bool
+
+source x2000/Kconfig
