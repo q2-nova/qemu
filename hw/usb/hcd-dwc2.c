@@ -145,7 +145,6 @@ static void dwc2_eof_timer(DWC2State *s)
 /* Set a timer for EOF and generate SOF event */
 static void dwc2_sof(DWC2State *s)
 {
-    s->sof_time += s->usb_frame_time;
     trace_usb_dwc2_sof(s->sof_time);
     dwc2_eof_timer(s);
     dwc2_raise_global_irq(s, GINTSTS_SOF);
@@ -156,7 +155,7 @@ static void dwc2_frame_boundary(void *opaque)
 {
     DWC2State *s = opaque;
     int64_t now;
-    uint16_t frcnt;
+    int64_t frcnt;
 
     if (!dwc2_clock_active(s)) { return; }
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
@@ -164,7 +163,13 @@ static void dwc2_frame_boundary(void *opaque)
     /* Frame boundary, so do EOF stuff here */
 
     /* Increment frame number */
-    frcnt = (uint16_t)((now - s->sof_time) / s->fi);
+    /* HFIR counts PHY clocks, whereas the virtual clock is nanoseconds. */
+    frcnt = (now - s->sof_time) / s->usb_frame_time;
+    if (frcnt <= 0) {
+        dwc2_eof_timer(s);
+        return;
+    }
+    s->sof_time += frcnt * s->usb_frame_time;
     s->frame_number = (s->frame_number + frcnt) & 0xffff;
     s->hfnum = s->frame_number & HFNUM_MAX_FRNUM;
 
