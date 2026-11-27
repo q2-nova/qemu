@@ -205,6 +205,29 @@ static const VMStateInfo vmstate_info_tlb = {
 #define VMSTATE_TLB_ARRAY(_f, _s, _n)                           \
     VMSTATE_TLB_ARRAY_V(_f, _s, _n, 0)
 
+static bool xburst2_tlb_needed(void *opaque)
+{
+    CPUMIPSTLBContext *tlb = opaque;
+
+    return tlb->nb_tlb == 288;
+}
+
+static const VMStateDescription vmstate_xburst2_tlb = {
+    .name = "cpu/tlb/xburst2",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = xburst2_tlb_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_SUB_ARRAY(mmu.r4k.tlb, CPUMIPSTLBContext, 128,
+                          MIPS_TLB_MAX - 128, 0, vmstate_info_tlb, r4k_tlb_t),
+        VMSTATE_UINT64_ARRAY(ftlb_lru, CPUMIPSTLBContext, 256),
+        VMSTATE_UINT64(ftlb_epoch, CPUMIPSTLBContext),
+        VMSTATE_BOOL(ftlb_disabled, CPUMIPSTLBContext),
+        VMSTATE_BOOL(mcheck_disabled, CPUMIPSTLBContext),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_tlb = {
     .name = "cpu/tlb",
     .version_id = 3,
@@ -212,8 +235,13 @@ static const VMStateDescription vmstate_tlb = {
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(nb_tlb, CPUMIPSTLBContext),
         VMSTATE_UINT32(tlb_in_use, CPUMIPSTLBContext),
-        VMSTATE_TLB_ARRAY(mmu.r4k.tlb, CPUMIPSTLBContext, MIPS_TLB_MAX),
+        VMSTATE_SUB_ARRAY(mmu.r4k.tlb, CPUMIPSTLBContext, 0, 128,
+                          0, vmstate_info_tlb, r4k_tlb_t),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_xburst2_tlb,
+        NULL
     }
 };
 

@@ -291,7 +291,15 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
         env->CP0_ErrorEPC = env->active_tc.PC;
     }
     env->active_tc.PC = env->exception_base;
-    env->CP0_Random = env->tlb->nb_tlb - 1;
+    env->CP0_Random = env->tlb->nb_tlb == 288 ? 31 : env->tlb->nb_tlb - 1;
+    if (env->tlb->nb_tlb == 288) {
+        memset(env->tlb->ftlb_lru, 0, sizeof(env->tlb->ftlb_lru));
+        env->tlb->ftlb_epoch = 0;
+        env->tlb->ftlb_disabled = env->tlb->mcheck_disabled = false;
+        for (unsigned i = 0; i < env->tlb->nb_tlb; i++) {
+            env->tlb->mmu.r4k.tlb[i].EHINV = 1;
+        }
+    }
     env->tlb->tlb_in_use = env->tlb->nb_tlb;
     env->CP0_Wired = 0;
     env->CP0_GlobalNumber = (cs->cpu_index & 0xFF) << CP0GN_VPId;

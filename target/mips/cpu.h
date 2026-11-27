@@ -1367,6 +1367,7 @@ void cpu_mips_irq_init_cpu(MIPSCPU *cpu);
  */
 extern void (*mips_idle_notify)(CPUState *cs, bool idle, uint32_t ip);
 void cpu_mips_clock_init(MIPSCPU *cpu);
+void mips_xburst2_set_features(CPUMIPSState *env, uint32_t value);
 
 #endif /* !CONFIG_USER_ONLY */
 

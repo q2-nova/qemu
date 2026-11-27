@@ -207,10 +207,11 @@ uint32_t cpu_mips_get_random(CPUMIPSState *env)
     static uint32_t seed = 1;
     static uint32_t prev_idx;
     uint32_t idx;
-    uint32_t nb_rand_tlb = env->tlb->nb_tlb - env->CP0_Wired;
+    uint32_t size = env->tlb->nb_tlb == 288 ? 32 : env->tlb->nb_tlb;
+    uint32_t nb_rand_tlb = size - env->CP0_Wired;
 
     if (nb_rand_tlb == 1) {
-        return env->tlb->nb_tlb - 1;
+        return size - 1;
     }
 
     /* Don't return same value twice, so get another value */
@@ -997,7 +998,9 @@ void helper_mtc0_wired(CPUMIPSState *env, target_ulong arg1)
             env->CP0_Wired = arg1;
         }
     } else {
-        env->CP0_Wired = arg1 % env->tlb->nb_tlb;
+        unsigned size = env->tlb->nb_tlb == 288 ? 32 : env->tlb->nb_tlb;
+
+        env->CP0_Wired = arg1 % size;
     }
 }
 
@@ -1257,6 +1260,14 @@ void helper_mtc0_config3(CPUMIPSState *env, target_ulong arg1)
 
 void helper_mtc0_config4(CPUMIPSState *env, target_ulong arg1)
 {
+    if (env->tlb->nb_tlb == 288) {
+        unsigned page = (arg1 >> 8) & 31;
+
+        /* Reserved page encodings are ignored. Software must flush first. */
+        if (page != 1 && page != 2) {
+            return;
+        }
+    }
     env->CP0_Config4 = (env->CP0_Config4 & (~env->CP0_Config4_rw_bitmask)) |
                        (arg1 & env->CP0_Config4_rw_bitmask);
 }

@@ -141,6 +141,8 @@ struct r4k_tlb_t {
 struct CPUMIPSTLBContext {
     uint32_t nb_tlb;
     uint32_t tlb_in_use;
+    uint64_t ftlb_lru[256], ftlb_epoch;
+    bool ftlb_disabled, mcheck_disabled;
     int (*map_address)(CPUMIPSState *env, hwaddr *physical, int *prot,
                        target_ulong address, MMUAccessType access_type);
     void (*helper_tlbwi)(CPUMIPSState *env);

@@ -2,7 +2,7 @@
 #define QEMU_MIPS_DEFS_H
 
 /* Real pages are variable size... */
-#define MIPS_TLB_MAX 128
+#define MIPS_TLB_MAX 512
 
 /*
  * bit definitions for insn_flags (ISAs/ASEs flags)

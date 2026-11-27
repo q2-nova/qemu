@@ -47,6 +47,58 @@ static inline uint64_t get_tlb_pfn_from_entrylo(uint64_t entrylo)
 #endif
 }
 
+static unsigned xburst2_ftlb_shift(CPUMIPSState *env)
+{
+    return ((env->CP0_Config4 >> 8) & 31) == 2 ? 15 : 13;
+}
+
+static void xburst2_ftlb_touch(CPUMIPSState *env, unsigned idx)
+{
+    if (env->tlb->nb_tlb == 288 && idx >= 32 && idx < 288) {
+        env->tlb->ftlb_lru[idx - 32] = ++env->tlb->ftlb_epoch;
+    }
+}
+
+void mips_xburst2_set_features(CPUMIPSState *env, uint32_t value)
+{
+    env->tlb->ftlb_disabled = value & 4;
+    env->tlb->mcheck_disabled = value & 2;
+    cpu_mips_tlb_flush(env);
+}
+
+static void xburst2_tlb_check(CPUMIPSState *env, unsigned idx, uintptr_t ra)
+{
+    if (env->tlb->nb_tlb != 288 || env->tlb->mcheck_disabled ||
+        (env->CP0_EntryHi & (1 << CP0EnHi_EHINV))) {
+        return;
+    }
+    if (idx >= 32) {
+        unsigned shift = xburst2_ftlb_shift(env);
+        unsigned set = (env->CP0_EntryHi >> shift) & 63;
+        unsigned mask = shift == 15 ? 0x6000 : 0;
+
+        if (env->CP0_PageMask != mask || (idx - 32) % 64 != set) {
+            do_raise_exception(env, EXCP_MCHECK, ra);
+        }
+    }
+    for (unsigned i = 0; i < env->tlb->nb_tlb; i++) {
+        r4k_tlb_t *entry = &env->tlb->mmu.r4k.tlb[i];
+        bool global = env->CP0_EntryLo0 & env->CP0_EntryLo1 & 1;
+        target_ulong mask = entry->PageMask | env->CP0_PageMask | 0x1fff;
+        target_ulong mismatch = entry->VPN ^ env->CP0_EntryHi;
+
+        mismatch &= ~mask;
+        if (i == idx || entry->EHINV ||
+            (i >= 32 && env->tlb->ftlb_disabled)) {
+            continue;
+        }
+        if ((entry->G || global || entry->ASID == (env->CP0_EntryHi & 255)) &&
+            !mismatch) {
+            do_raise_exception(env, EXCP_MCHECK, ra);
+        }
+    }
+}
+
 static void r4k_fill_tlb(CPUMIPSState *env, int idx)
 {
     r4k_tlb_t *tlb;
@@ -58,6 +110,7 @@ static void r4k_fill_tlb(CPUMIPSState *env, int idx)
         tlb->EHINV = 1;
         return;
     }
+    xburst2_ftlb_touch(env, idx);
     tlb->EHINV = 0;
     tlb->VPN = env->CP0_EntryHi & (TARGET_PAGE_MASK << 1);
 #if defined(TARGET_MIPS64)
@@ -125,6 +178,7 @@ static void r4k_helper_tlbwi(CPUMIPSState *env)
     MMID = mi ? MMID : (uint32_t) ASID;
 
     idx = (env->CP0_Index & ~0x80000000) % env->tlb->nb_tlb;
+    xburst2_tlb_check(env, idx, GETPC());
     tlb = &env->tlb->mmu.r4k.tlb[idx];
     VPN = env->CP0_EntryHi & (TARGET_PAGE_MASK << 1);
 #if defined(TARGET_MIPS64)
@@ -162,8 +216,28 @@ static void r4k_helper_tlbwi(CPUMIPSState *env)
 static void r4k_helper_tlbwr(CPUMIPSState *env)
 {
     int r = cpu_mips_get_random(env);
+    bool xburst = env->tlb->nb_tlb == 288;
 
-    r4k_invalidate_tlb(env, r, 1);
+    if (xburst && !env->tlb->ftlb_disabled &&
+        env->CP0_PageMask == (xburst2_ftlb_shift(env) == 15 ? 0x6000 : 0)) {
+        unsigned set = (env->CP0_EntryHi >> xburst2_ftlb_shift(env)) & 63;
+
+        r = 32 + set;
+        for (unsigned way = 0; way < 4; way++) {
+            unsigned idx = 32 + set + way * 64;
+
+            if (env->tlb->mmu.r4k.tlb[idx].EHINV) {
+                r = idx;
+                break;
+            }
+            if (env->tlb->ftlb_lru[idx - 32] < env->tlb->ftlb_lru[r - 32]) {
+                r = idx;
+            }
+        }
+    }
+    xburst2_tlb_check(env, r, GETPC());
+    /* An evicted FTLB mapping must not survive in a QEMU shadow entry. */
+    r4k_invalidate_tlb(env, r, !xburst);
     r4k_fill_tlb(env, r);
 }
 
@@ -182,6 +256,9 @@ static void r4k_helper_tlbp(CPUMIPSState *env)
     MMID = mi ? MMID : (uint32_t) ASID;
     for (i = 0; i < env->tlb->nb_tlb; i++) {
         tlb = &env->tlb->mmu.r4k.tlb[i];
+        if (env->tlb->nb_tlb == 288 && i >= 32 && env->tlb->ftlb_disabled) {
+            continue;
+        }
         /* 1k pages are not supported. */
         mask = tlb->PageMask | ~(TARGET_PAGE_MASK << 1);
         tag = env->CP0_EntryHi & ~mask;
@@ -401,7 +478,18 @@ static int r4k_map_address(CPUMIPSState *env, hwaddr *physical, int *prot,
     MMID = mi ? MMID : (uint32_t) ASID;
 
     for (i = 0; i < env->tlb->tlb_in_use; i++) {
-        r4k_tlb_t *tlb = &env->tlb->mmu.r4k.tlb[i];
+        unsigned idx = i;
+        r4k_tlb_t *tlb;
+
+        if (env->tlb->nb_tlb == 288 && i >= 32) {
+            unsigned set = (address >> xburst2_ftlb_shift(env)) & 63;
+
+            if (i >= 36 || env->tlb->ftlb_disabled) {
+                break;
+            }
+            idx = 32 + set + (i - 32) * 64;
+        }
+        tlb = &env->tlb->mmu.r4k.tlb[idx];
         /* 1k pages are not supported. */
         target_ulong mask = tlb->PageMask | ~(TARGET_PAGE_MASK << 1);
         target_ulong tag = address & ~mask;
@@ -415,6 +503,7 @@ static int r4k_map_address(CPUMIPSState *env, hwaddr *physical, int *prot,
         if ((tlb->G == 1 || tlb_mmid == MMID) && VPN == tag && !tlb->EHINV) {
             /* TLB match */
             int n = !!(address & mask & ~(mask >> 1));
+            xburst2_ftlb_touch(env, idx);
             /* Check access rights */
             if (!(n ? tlb->V1 : tlb->V0)) {
                 return TLBRET_INVALID;
@@ -457,6 +546,9 @@ static void fixed_mmu_init(CPUMIPSState *env, const mips_def_t *def)
 static void r4k_mmu_init(CPUMIPSState *env, const mips_def_t *def)
 {
     env->tlb->nb_tlb = 1 + ((def->CP0_Config1 >> CP0C1_MMU) & 63);
+    if ((def->CP0_PRid & 0x00ffff00) == 0x00132000) {
+        env->tlb->nb_tlb = 288;
+    }
     env->tlb->map_address = &r4k_map_address;
     env->tlb->helper_tlbwi = r4k_helper_tlbwi;
     env->tlb->helper_tlbwr = r4k_helper_tlbwr;
@@ -933,7 +1025,10 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
     if (ret == TLBRET_MATCH) {
         tlb_set_page(cs, address & TARGET_PAGE_MASK,
                      physical & TARGET_PAGE_MASK, prot,
-                     mmu_idx, TARGET_PAGE_SIZE);
+                     mmu_idx, env->tlb->nb_tlb == 288 &&
+                     access_type != MMU_INST_FETCH &&
+                     (address < 0x80000000u || address >= 0xc0000000u) ?
+                     1 : TARGET_PAGE_SIZE);
         return true;
     }
 #if !defined(TARGET_MIPS64)
@@ -1384,7 +1479,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
         return;
     }
 
-    if (use_extra && env->tlb->tlb_in_use < MIPS_TLB_MAX) {
+    if (use_extra && env->tlb->tlb_in_use < 128) {
         /*
          * For tlbwr, we can shadow the discarded entry into
          * a new (fake) TLB entry, as long as the guest can not

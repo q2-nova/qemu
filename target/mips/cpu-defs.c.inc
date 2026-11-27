@@ -479,7 +479,7 @@ const mips_def_t mips_defs[] =
         .name = "XBurst2",
         .CP0_PRid = 0x00132000,
         .CP0_Config0 = MIPS_CONFIG0 | (1 << CP0C0_AR) |
-                    (MMU_TYPE_R4000 << CP0C0_MT),
+                    (MMU_TYPE_DVF << CP0C0_MT),
         .CP0_Config1 = MIPS_CONFIG1 | (0x1F << CP0C1_MMU) |
                        (1 << CP0C1_IS) | (4 << CP0C1_IL) | (7 << CP0C1_IA) |
                        (1 << CP0C1_DS) | (4 << CP0C1_DL) | (7 << CP0C1_DA) |
@@ -489,10 +489,10 @@ const mips_def_t mips_defs[] =
         .CP0_Config3 = MIPS_CONFIG3 | (1U << CP0C3_M) |
                        (1 << CP0C3_MSAP) | (1 << CP0C3_ULRI) |
                        (1 << CP0C3_RXI) | (1 << CP0C3_VInt),
-        /* FTLB is not implemented; expose only the functional VTLB. */
+        /* 32 VTLB + 64 sets x 4 ways, 4 KiB fixed pages at reset. */
         .CP0_Config4 = MIPS_CONFIG4 | (1U << CP0C4_M) | (3U << CP0C4_IE) |
-                       (0xfc << CP0C4_KScrExist),
-        .CP0_Config4_rw_bitmask = 0,
+                       (0xfc << CP0C4_KScrExist) | 0xc126,
+        .CP0_Config4_rw_bitmask = 0x1f00,
         .CP0_Config5 = 0,
         .CP0_Config5_rw_bitmask = 1 << CP0C5_MSAEn,
         .CP0_Config7 = 0,
