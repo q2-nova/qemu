@@ -484,7 +484,12 @@ const mips_def_t mips_defs[] =
                        (1 << CP0C1_IS) | (4 << CP0C1_IL) | (7 << CP0C1_IA) |
                        (1 << CP0C1_DS) | (4 << CP0C1_DL) | (7 << CP0C1_DA) |
                        (1 << CP0C1_PC) | (1 << CP0C1_FP),
-        .CP0_Config2 = MIPS_CONFIG2,
+        /*
+         * Device value, read on a Shanling Q2 (2026-11-02): 512 sets,
+         * 64-byte lines, SA=15 (16 ways), a 512 KiB L2. Caches are not
+         * modeled; this only makes guests take the L2 probe path.
+         */
+        .CP0_Config2 = 0x8000235f,
         /* XBurst2 Core PM sections 3.3.1.4-6, not P5600 capabilities. */
         .CP0_Config3 = MIPS_CONFIG3 | (1U << CP0C3_M) |
                        (1 << CP0C3_MSAP) | (1 << CP0C3_ULRI) |
