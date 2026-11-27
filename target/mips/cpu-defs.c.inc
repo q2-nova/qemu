@@ -478,34 +478,31 @@ const mips_def_t mips_defs[] =
          */
         .name = "XBurst2",
         .CP0_PRid = 0x00132000,
-        .CP0_Config0 = MIPS_CONFIG0 | (1 << CP0C0_MM) | (1 << CP0C0_AR) |
+        .CP0_Config0 = MIPS_CONFIG0 | (1 << CP0C0_AR) |
                     (MMU_TYPE_R4000 << CP0C0_MT),
-        .CP0_Config1 = MIPS_CONFIG1 | (0x3F << CP0C1_MMU) |
+        .CP0_Config1 = MIPS_CONFIG1 | (0x1F << CP0C1_MMU) |
                        (1 << CP0C1_IS) | (4 << CP0C1_IL) | (7 << CP0C1_IA) |
                        (1 << CP0C1_DS) | (4 << CP0C1_DL) | (7 << CP0C1_DA) |
                        (1 << CP0C1_PC) | (1 << CP0C1_FP),
         .CP0_Config2 = MIPS_CONFIG2,
+        /* XBurst2 Core PM sections 3.3.1.4-6, not P5600 capabilities. */
         .CP0_Config3 = MIPS_CONFIG3 | (1U << CP0C3_M) |
-                       (1 << CP0C3_CMGCR) | (1 << CP0C3_MSAP) |
-                       (1 << CP0C3_BP) | (1 << CP0C3_BI) | (1 << CP0C3_SC) |
-                       (1 << CP0C3_PW) | (1 << CP0C3_ULRI) | (1 << CP0C3_RXI) |
-                       (1 << CP0C3_LPA) | (1 << CP0C3_VInt),
-        .CP0_Config4 = MIPS_CONFIG4 | (1U << CP0C4_M) | (2 << CP0C4_IE) |
-                       (0x1c << CP0C4_KScrExist),
+                       (1 << CP0C3_MSAP) | (1 << CP0C3_ULRI) |
+                       (1 << CP0C3_RXI) | (1 << CP0C3_VInt),
+        /* FTLB is not implemented; expose only the functional VTLB. */
+        .CP0_Config4 = MIPS_CONFIG4 | (1U << CP0C4_M) | (3U << CP0C4_IE) |
+                       (0xfc << CP0C4_KScrExist),
         .CP0_Config4_rw_bitmask = 0,
-        .CP0_Config5 = MIPS_CONFIG5 | (1 << CP0C5_EVA) | (1 << CP0C5_MVH) |
-                       (1 << CP0C5_LLB) | (1 << CP0C5_MRP),
-        .CP0_Config5_rw_bitmask = (1 << CP0C5_K) | (1 << CP0C5_CV) |
-                                  (1 << CP0C5_MSAEn) | (1 << CP0C5_UFE) |
-                                  (1 << CP0C5_FRE) | (1 << CP0C5_UFR),
-        .CP0_Config7 = 1 << CP0C7_WII,
+        .CP0_Config5 = 0,
+        .CP0_Config5_rw_bitmask = 1 << CP0C5_MSAEn,
+        .CP0_Config7 = 0,
         .CP0_LLAddr_rw_bitmask = 0,
         .CP0_LLAddr_shift = 0,
         .SYNCI_Step = 32,
         .CCRes = 2,
         .CP0_Status_rw_bitmask = 0x3C68FF1F,
-        .CP0_PageGrain_rw_bitmask = (1U << CP0PG_RIE) | (1 << CP0PG_XIE) |
-                    (1 << CP0PG_ELPA) | (1 << CP0PG_IEC),
+        .CP0_PageGrain = (1U << CP0PG_RIE) | (1 << CP0PG_XIE),
+        .CP0_PageGrain_rw_bitmask = 0,
         .CP0_EBaseWG_rw_bitmask = (1 << CP0EBase_WG),
         .CP1_fcr0 = (1 << FCR0_FREP) | (1 << FCR0_UFRP) | (1 << FCR0_HAS2008) |
                     (1 << FCR0_F64) | (1 << FCR0_L) | (1 << FCR0_W) |
@@ -513,7 +510,7 @@ const mips_def_t mips_defs[] =
         .CP1_fcr31 = (1 << FCR31_ABS2008) | (1 << FCR31_NAN2008),
         .CP1_fcr31_rw_bitmask = 0xFF83FFFF,
         .SEGBITS = 32,
-        .PABITS = 40,
+        .PABITS = 32,
         .insn_flags = CPU_MIPS32R5,
         .mmu_type = MMU_TYPE_R4000,
     },
