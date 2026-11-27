@@ -1171,11 +1171,13 @@ typedef struct CPUArchState {
     uint64_t insn_flags; /* Supported instruction set */
 
     bool xburst0_faulted; /* no documented vector for this guest exception */
+    bool xburst0_in_wait;
 
     /* Fields up to this point are cleared by a CPU reset */
     struct {} end_reset_fields;
 
     /* Fields from here on are preserved across CPU reset. */
+    uint8_t xburst0_wait_irq_insns; /* bounded Q2 test fixture */
     CPUMIPSMVPContext *mvp;
 #if !defined(CONFIG_USER_ONLY)
     CPUMIPSTLBContext *tlb;

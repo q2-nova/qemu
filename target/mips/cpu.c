@@ -580,6 +580,7 @@ static const Property mips_cpu_properties[] = {
 
 #ifdef CONFIG_TCG
 #include "accel/tcg/cpu-ops.h"
+#include "exec/translation-block.h"
 
 static int mips_cpu_mmu_index(CPUState *cs, bool ifunc)
 {
@@ -598,6 +599,26 @@ static TCGTBCPUState mips_get_tb_cpu_state(CPUState *cs)
 }
 
 #ifndef CONFIG_USER_ONLY
+static bool mips_cpu_exec_halt(CPUState *cs)
+{
+    CPUMIPSState *env = cpu_env(cs);
+
+    if (!mips_cpu_has_work(cs)) {
+        return false;
+    }
+    if (env->xburst0_in_wait) {
+        env->xburst0_in_wait = false;
+        if (cs->cflags_next_tb == -1 && !cs->singlestep_enabled) {
+            /* Exercise the IRQ dispatch window observed on Q2. Run one
+             * short block before recognizing IRQs, with chaining disabled. */
+            cs->cflags_next_tb = (cs->tcg_cflags & ~CF_COUNT_MASK) |
+                env->xburst0_wait_irq_insns | CF_NOIRQ | CF_NO_GOTO_TB |
+                CF_NO_GOTO_PTR;
+        }
+    }
+    return true;
+}
+
 static vaddr mips_pointer_wrap(CPUState *cs, int mmu_idx,
                                vaddr result, vaddr base)
 {
@@ -620,7 +641,7 @@ static const TCGCPUOps mips_tcg_ops = {
     .tlb_fill = mips_cpu_tlb_fill,
     .pointer_wrap = mips_pointer_wrap,
     .cpu_exec_interrupt = mips_cpu_exec_interrupt,
-    .cpu_exec_halt = mips_cpu_has_work,
+    .cpu_exec_halt = mips_cpu_exec_halt,
     .cpu_exec_reset = cpu_reset,
     .do_interrupt = mips_cpu_do_interrupt,
     .do_transaction_failed = mips_cpu_do_transaction_failed,

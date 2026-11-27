@@ -73,6 +73,7 @@ void helper_wait(CPUMIPSState *env)
     if (mips_idle_notify && !mips_cpu_is_xburst0(env)) {
         mips_idle_notify(cs, true, 0);
     }
+    env->xburst0_in_wait = env->xburst0_wait_irq_insns != 0;
     cs->halted = 1;
     cpu_reset_interrupt(cs, CPU_INTERRUPT_WAKE);
     /*
