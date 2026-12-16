@@ -170,6 +170,7 @@ void x2000_rtc_create(MemoryRegion *sysmem, qemu_irq irq)
     s->reg[0] = RTC_ENABLE;
     s->reg[0x0c >> 2] = 32767;
     s->reg[0x2c >> 2] = 8;
+    s->reg[0x34 >> 2] = 0x12345678; /* JZ_REG_RTC_SCRATCHPAD: initialized RTC */
     s->reg[0x48 >> 2] = 0x50064;
     s->irq = irq;
     s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
