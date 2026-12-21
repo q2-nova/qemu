@@ -1,11 +1,13 @@
 /*
  * Ingenic X2000 RTC (0x10003000), SDK soc-x2000/include/soc/rtc.h and
  * stock ingenic_rtc_writel. Nominal 1 Hz counter, alarm and update IRQ.
- * WRDY is immediate; oscillator selection/calibration and hibernate wake
- * are not modeled. Warm reset retains the battery-domain register state.
+ * WRDY and WEN model the 32.768 kHz write-domain synchronization delay;
+ * oscillator selection/calibration and hibernate wake are not modeled.
+ * Warm reset retains the battery-domain register state.
  */
 #include "qemu/osdep.h"
 #include "qemu/cutils.h"
+#include "qemu/log.h"
 #include "qemu/timer.h"
 #include "system/rtc.h"
 #include "system/runstate.h"
@@ -24,6 +26,9 @@
 #define RTC_UF      (1U << 6)
 #define RTC_WRDY    (1U << 7)
 #define RTC_FLAGS   (RTC_AF | RTC_UF)
+/* X2000E 32.768 kHz RTC write-domain synchronization delays (virtual ns). */
+#define RTC_WRDY_DELAY_NS  1200000
+#define RTC_WEN_DELAY_NS   180000
 
 typedef struct {
     MemoryRegion mr;
@@ -33,6 +38,8 @@ typedef struct {
     uint32_t seconds;
     uint64_t phase_ns;
     int64_t last_ns;
+    int64_t wrdy_ready_ns;
+    int64_t wen_ready_ns;
     bool write_enabled;
 } X2000Rtc;
 
@@ -92,15 +99,18 @@ static void rtc_tick(void *opaque)
 static uint64_t rtc_read(void *opaque, hwaddr off, unsigned size)
 {
     X2000Rtc *s = opaque;
+    int64_t now;
 
     rtc_sync(s);
+    now = s->last_ns;
     switch (off) {
     case RTC_RTCCR:
-        return s->reg[0] | RTC_WRDY;
+        return s->reg[0] | (now >= s->wrdy_ready_ns ? RTC_WRDY : 0);
     case RTC_RTCSR:
         return s->seconds;
     case RTC_WENR:
-        return s->reg[off >> 2] | (s->write_enabled ? 1U << 31 : 0);
+        return s->reg[off >> 2] |
+               ((s->write_enabled && now >= s->wen_ready_ns) ? 1U << 31 : 0);
     }
     return off < sizeof(s->reg) ? s->reg[off >> 2] : 0;
 }
@@ -108,17 +118,36 @@ static uint64_t rtc_read(void *opaque, hwaddr off, unsigned size)
 static void rtc_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
 {
     X2000Rtc *s = opaque;
+    int64_t now;
 
     rtc_sync(s);
+    now = s->last_ns;
     if (off == RTC_WENR) {
+        if (now < s->wrdy_ready_ns) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "x2000.rtc: WENR write dropped while WRDY=0\n");
+            return;
+        }
         s->reg[off >> 2] = v & 0xffff;
         s->write_enabled = (v & 0xffff) == 0xa55a;
+        s->wen_ready_ns = s->write_enabled ? now + RTC_WEN_DELAY_NS : 0;
+        s->wrdy_ready_ns = now + RTC_WRDY_DELAY_NS;
         return;
     }
-    if (off >= sizeof(s->reg) || !s->write_enabled) {
+    if (off >= sizeof(s->reg)) {
+        return;
+    }
+    if (!s->write_enabled || now < s->wen_ready_ns || now < s->wrdy_ready_ns) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "x2000.rtc: write to 0x%02" HWADDR_PRIx
+                      " dropped (wen=%d wen_ready=%d wrdy=%d)\n",
+                      off, s->write_enabled, now >= s->wen_ready_ns,
+                      now >= s->wrdy_ready_ns);
         return;
     }
     s->write_enabled = false;
+    s->wen_ready_ns = 0;
+    s->wrdy_ready_ns = now + RTC_WRDY_DELAY_NS;
     switch (off) {
     case RTC_RTCCR:
         /* AF and 1HZ are write-zero-to-clear, WRDY is read-only. */
@@ -157,6 +186,8 @@ static void rtc_warm_reset(void *opaque)
      */
     rtc_sync(s);
     s->write_enabled = false;
+    s->wrdy_ready_ns = 0;
+    s->wen_ready_ns = 0;
     rtc_rearm(s);
 }
 
